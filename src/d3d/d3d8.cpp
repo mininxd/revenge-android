@@ -429,6 +429,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     LOGI("d3d: CreateDevice %ux%u format %X buffers %u depth %u format %X interval %X flags %X", p.width, p.height,
          p.format, p.count, p.auto_depth, p.depth_format, p.interval, R32(pp + kPpFlags));
     std::memset(HostPtr(kDevice), 0, XDK_CDevice_Size);
+    SetDev(0x1C28u, 0xFD000000u);  // CMiniport::m_pRegisterBase -> committed NV2A MMIO aperture
     W32(kDevicePtr, kDevice);
     ScratchPush();
 

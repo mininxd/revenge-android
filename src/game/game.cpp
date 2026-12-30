@@ -1,6 +1,7 @@
 #include "app/app.h"
 #include "common/options.h"
 #include "core/log.h"
+#include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -81,6 +82,7 @@ void Loaded() {
         *reinterpret_cast<volatile uint32_t*>(base + 0xFEC00130u) = 0x00000100u;
         *reinterpret_cast<volatile uint32_t*>(base + 0xFD002400u) = 0x00000010u;
         *reinterpret_cast<volatile uint32_t*>(base + 0xFD003214u) = 0x00000010u;
+        *reinterpret_cast<volatile uint32_t*>(base + 0xFD003220u) = 0x00000000u;
         *reinterpret_cast<volatile uint32_t*>(base + 0xFE820010u) = 0x00000010u;
         *reinterpret_cast<volatile uint32_t*>(base + 0xFE80200Cu) = 0x00000000u;
     }
@@ -93,3 +95,23 @@ bool HudShown() {
 }
 
 }  // namespace game
+
+// Override D3D8LTCG CMiniport NV2A hardware tile/idle routines that Burnout Revenge calls
+// directly (inlined SetTile path in sub_0004E130). Vulkan manages tiling internally.
+X86_FUNC(sub_0039736A) {  // CMiniport::SetTile (ret 0x1C)
+    (void)base;
+    ctx.eax = 1u;
+    ctx.esp += 32u;
+}
+
+X86_FUNC(sub_00397555) {  // CMiniport::ClearTile (ret 0x08)
+    (void)base;
+    ctx.eax = 1u;
+    ctx.esp += 12u;
+}
+
+X86_FUNC(sub_00397612) {  // CMiniport::WaitForIdle(uint32_t* outStatus) (ret 0x04)
+    const uint32_t out_va = X86_MEM32(ctx.esp + 4u);
+    if (out_va) X86_MEM32(out_va) = 0u;
+    ctx.esp += 8u;
+}
