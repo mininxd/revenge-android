@@ -567,7 +567,8 @@ void ApplyPixelConstants(State& s, uint32_t first, uint32_t count) {
     if (!s.ps) return;
     const uint32_t* d = s.ps->def;
     uint32_t c0map = d[57], c1map = d[58], fmap = d[59];
-    auto mine = [&](uint32_t m) { return m >= first && m < first + count && m < 8; };
+    // XDK 5849 SetPixelShaderConstant (0x38F570, mask table 0x42C280) maps all 16 registers (0..15).
+    auto mine = [&](uint32_t m) { return m >= first && m < first + count && m < 16u; };
     for (uint32_t i = 0; i < 8; i++) {
         uint32_t m0 = (c0map >> (i * 4)) & 0xF, m1 = (c1map >> (i * 4)) & 0xF;
         if (mine(m0)) s.simple[(kMPsConstant0 >> 2) + i] = PackColor(s.psc[m0]);

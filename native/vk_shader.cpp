@@ -359,8 +359,8 @@ void DecoratePixelCombinerFp16(std::vector<uint32_t>& spv) {
 
     if (insert_pos == 0 || candidates.empty()) return;
 
-    // Propagate FP32 protection 3 hops backward from image sample coordinates / FragCoord / derivatives / divisions
-    for (int pass = 0; pass < 3; ++pass) {
+    // Propagate FP32 protection 6 hops backward from image sample coordinates / FragCoord / derivatives / divisions
+    for (int pass = 0; pass < 6; ++pass) {
         for (const auto& [res, ops] : producers) {
             if (!fp32_protected[res]) continue;
             for (uint32_t u : ops) {

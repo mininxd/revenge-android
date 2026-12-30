@@ -2831,7 +2831,7 @@ private:
     // without dynamic rendering: render passes that only load and store, and framebuffers per pair of views
     VkRenderPass Pass(VkFormat color, VkFormat depth, bool clear_c = false, bool clear_ds = false,
                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, bool has_resolve = false,
-                      bool dont_care_c = false);
+                      bool dont_care_c = false, bool clear_s = false);
     VkFramebuffer Framebuffer(VkFormat color_fmt, VkFormat depth_fmt, VkImageView color, VkImageView depth,
                               uint32_t w, uint32_t h, VkImageView resolve = VK_NULL_HANDLE,
                               VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
@@ -4602,7 +4602,8 @@ void VulkanBackend::BeginRenderClear(Image* color, Image* depth, bool clear_c, c
     if (!dynamic_) {
         VkFormat cf = color ? color->fmt : VK_FORMAT_UNDEFINED;
         VkFormat df = depth ? depth->fmt : VK_FORMAT_UNDEFINED;
-        const bool clear_ds = depth && clear_z && (!depth->stencil || clear_s);
+        const bool clear_z_op = depth && clear_z;
+        const bool clear_s_op = depth && depth->stencil && clear_s;
         VkClearValue cvs[3] = {};
         uint32_t cv_count = 0;
         if (color) {
@@ -4615,7 +4616,7 @@ void VulkanBackend::BeginRenderClear(Image* color, Image* depth, bool clear_c, c
             ++cv_count;
         }
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        bi.renderPass = Pass(cf, df, clear_c, clear_ds, samples, has_resolve);
+        bi.renderPass = Pass(cf, df, clear_c, clear_z_op, samples, has_resolve, false, clear_s_op);
         bi.framebuffer = Framebuffer(cf, df, color ? color->attach : VK_NULL_HANDLE,
                                      depth ? depth->attach : VK_NULL_HANDLE, any->w, any->h,
                                      has_resolve ? resolve->attach : VK_NULL_HANDLE, samples);
@@ -4623,14 +4624,6 @@ void VulkanBackend::BeginRenderClear(Image* color, Image* depth, bool clear_c, c
         bi.clearValueCount = cv_count;
         bi.pClearValues = cvs;
         vkCmdBeginRenderPass(Cb(), &bi, VK_SUBPASS_CONTENTS_INLINE);
-        if (depth && !clear_ds && (clear_z || (clear_s && depth->stencil))) {
-            VkClearAttachment ca{};
-            ca.aspectMask = (clear_z ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
-                            (clear_s && depth->stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
-            ca.clearValue.depthStencil = {std::clamp(z, 0.0f, 1.0f), stencil & 0xFF};
-            VkClearRect cr{{{0, 0}, {any->w, any->h}}, 0, 1};
-            vkCmdClearAttachments(Cb(), 1, &ca, 1, &cr);
-        }
         return;
     }
     VkRenderingAttachmentInfoKHR ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR};
@@ -4730,10 +4723,11 @@ void VulkanBackend::EndRender() {
 // the layouts stay the attachment ones throughout, as with dynamic rendering: barriers outside do the transitions.
 // pipelines only need a compatible pass, which load ops are not part of
 VkRenderPass VulkanBackend::Pass(VkFormat color, VkFormat depth, bool clear_c, bool clear_ds,
-                                 VkSampleCountFlagBits samples, bool has_resolve, bool dont_care_c) {
+                                 VkSampleCountFlagBits samples, bool has_resolve, bool dont_care_c, bool clear_s) {
     const bool resolve = has_resolve && (color != VK_FORMAT_UNDEFINED) && (samples > VK_SAMPLE_COUNT_1_BIT);
     const uint64_t c_op = dont_care_c ? 2ull : (clear_c ? 1ull : 0ull);
-    const uint64_t k[6] = {uint64_t(color), uint64_t(depth), c_op, uint64_t(clear_ds),
+    const uint64_t ds_op = (clear_ds ? 1ull : 0ull) | (clear_s ? 2ull : 0ull);
+    const uint64_t k[6] = {uint64_t(color), uint64_t(depth), c_op, ds_op,
                            uint64_t(samples), uint64_t(resolve)};
     uint64_t key = Hash(k, sizeof(k));
     if (auto it = passes_.find(key); it != passes_.end()) return it->second;
@@ -4765,7 +4759,7 @@ VkRenderPass VulkanBackend::Pass(VkFormat color, VkFormat depth, bool clear_c, b
         const bool has_s = HasStencil(depth);
         at[n] = {0, depth, samples, clear_ds ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
                  VK_ATTACHMENT_STORE_OP_STORE,
-                 has_s ? (clear_ds ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD)
+                 has_s ? (clear_s ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD)
                        : VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                  has_s ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
                  VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
@@ -7142,14 +7136,23 @@ void VulkanBackend::ClearTarget(Target& t, const State& s, uint32_t count, const
     t.drawn = true;
     if (!t.depth) t.draw_gen = ++target_draw_gen_;
     if (rs.empty()) return;
+    const bool full_target = (rs.size() == 1u && rs[0].rect.offset.x == 0 && rs[0].rect.offset.y == 0 &&
+                              rs[0].rect.extent.width == t.w && rs[0].rect.extent.height == t.h);
     VkClearAttachment ca{};
     if (t.depth) {
         ca.aspectMask = ((flags & kClearZ) ? VK_IMAGE_ASPECT_DEPTH_BIT : 0) |
                         ((flags & kClearStencil) && t.img.stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0);
         if (!ca.aspectMask) return;
         ca.clearValue.depthStencil = {std::clamp(z, 0.0f, 1.0f), stencil & 0xFF};
-        BeginRender(nullptr, t.msaa ? &t.msaa : &t.img);
+        Image* ds_att = t.msaa ? &t.msaa : &t.img;
         if (flags & kClearZ) OnDepthCleared(&t, count, rects, s.viewport, z);
+        if (full_target && (!rendering_ || rend_depth_ != ds_att || rend_color_ != nullptr)) {
+            const float cc[4] = {};
+            BeginRenderClear(nullptr, ds_att, false, cc, (flags & kClearZ) != 0, z,
+                             (flags & kClearStencil) != 0 && t.img.stencil, stencil);
+            return;
+        }
+        BeginRender(nullptr, ds_att);
     } else {
         // pixels the CPU wrote before this clear go in first, a later upload would paint over the clear
         if (LatchCpuWrite(t)) UploadTarget(t, s.rt);
@@ -7202,6 +7205,11 @@ void VulkanBackend::ClearTarget(Target& t, const State& s, uint32_t count, const
         }
         ca.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         Color(color, ca.clearValue.color.float32);
+        if (full_target && (!rendering_ || rend_color_ != rt_att || rend_depth_ != ds_att)) {
+            BeginRenderClear(rt_att, ds_att, true, ca.clearValue.color.float32, false, 1.0f, false, 0,
+                             use_msaa ? &t.img : nullptr);
+            return;
+        }
         BeginRender(rt_att, ds_att, use_msaa ? &t.img : nullptr);
     }
     vkCmdClearAttachments(Cb(), 1, &ca, uint32_t(rs.size()), rs.data());

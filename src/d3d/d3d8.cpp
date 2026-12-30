@@ -831,6 +831,9 @@ HLE_STDCALL(D3DDevice_SetRenderStateNotInline, 2) {
             g_state.simple[method >> 2] = value;
             gpu::MarkStateDirty(gpu::kDirtySimple);
         }
+        // RwD3D8RenderStateFlush (0x001E1990) compares against D3D_RenderState[rs]
+        // and skips restoring the state if this shadow slot is stale (0x0039603D).
+        if (kRenderState) W32(kRenderState + rs * 4, v);
     } else if (rs < gpu::kRsMax) {
         SetComplex(rs, v);
     }
@@ -1193,7 +1196,14 @@ HLE_STDCALL(D3DDevice_DeletePixelShader, 1) {
 HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_state.ps = nullptr;
-    if (!a[0]) return 0;
+    if (!a[0]) {
+        // Mirror CDevice+0x784..0x790 (0x38F378) so BumpEnv (0x396190) and D3D_LazySetState (0x399C40) agree.
+        if (XDK_CDevice_PixelShader != xdk::kUnknown) SetDev(XDK_CDevice_PixelShader, 0u);
+        SetDev(0x788u, 0u);
+        SetDev(0x78Cu, 0u);
+        SetDev(0x790u, 0u);
+        return 0;
+    }
     auto it = g_ps.find(a[0]);
     if (it != g_ps.end()) {
         g_state.ps = it->second;
@@ -1211,10 +1221,19 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
     } else {
         LOG_FIRST(8, "d3d: SetPixelShader with unknown handle %08X", a[0]);
         game::objlog::LogRenderAudit(true, "UNKNOWN_PS", a[0], "handle=0x%08X", a[0]);
+        if (XDK_CDevice_PixelShader != xdk::kUnknown) SetDev(XDK_CDevice_PixelShader, 0u);
+        SetDev(0x788u, 0u);
+        SetDev(0x78Cu, 0u);
+        SetDev(0x790u, 0u);
         return 0;
     }
     // the definition loads the combiner state like the XDK pushes it
     const uint32_t* d = g_state.ps->def;
+    if (XDK_CDevice_PixelShader != xdk::kUnknown) SetDev(XDK_CDevice_PixelShader, a[0]);
+    SetDev(0x788u, d[8] | d[9]);
+    SetDev(0x78Cu, d[59] & 0x100u);
+    SetDev(0x790u, d[54]);
+    if (kRenderState) std::memcpy(HostPtr(kRenderState), d, 0x39u * sizeof(uint32_t));
     auto put = [&](uint32_t method, uint32_t v) { g_state.simple[method >> 2] = v; };
     for (int i = 0; i < 8; i++) {
         put(gpu::kMPsAlphaInputs + i * 4, d[0 + i]);
