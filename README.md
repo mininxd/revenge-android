@@ -1,7 +1,7 @@
 # Revenge — Burnout Revenge (Android Static Recompilation)
 
 <p align="center">
-  <img src="logo.png" alt="Revenge Logo" width="220"/>
+  <img src="logo_hd.png" alt="Revenge Logo" width="180"/>
 </p>
 
 <p align="center">
@@ -90,7 +90,7 @@ revenge/
 │   └── game/                    # MMIO apertures, hardware ticker & minimal headers
 ├── tools/xdvdfs.py              # Helper script to extract files from Xbox XISO images
 ├── CMakeLists.txt               # Native library (libmain.so) CMake build script
-└── logo.png                     # App branding icon
+└── logo_hd.png                  # App branding icon (transparent HD)
 ```
 
 ---
