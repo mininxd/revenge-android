@@ -88,12 +88,6 @@ void Loaded() {
     StartHardwareTicker();
 }
 
-void WaitWhileUnfocused() {
-    while (g_focus_paused.load(std::memory_order_relaxed)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(16));
-    }
-}
-
 bool HudShown() {
     return !g_hide_hud.load(std::memory_order_relaxed);
 }

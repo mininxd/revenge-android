@@ -1,7 +1,7 @@
 # Revenge — Burnout Revenge (Android Static Recompilation)
 
 <p align="center">
-  <img src="logo_hd.png" alt="Revenge Logo" width="180"/>
+  <img src="logo_hd.png" alt="Revenge Logo" width="100"/>
 </p>
 
 <p align="center">

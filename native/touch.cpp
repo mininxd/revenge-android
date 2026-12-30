@@ -30,7 +30,6 @@ bool PanelKey(int) { return false; }
 bool HudKey(int) { return false; }
 std::string ButtonKey(int) { return {}; }
 bool TouchActive() { return false; }
-bool ControllerOptionsAvailable() { return true; }
 std::string TouchName(int) { return {}; }
 
 void SeenPad(const Pad&) {}
