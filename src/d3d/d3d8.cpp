@@ -11,6 +11,7 @@
 #include "common/menu.h"
 #include "common/options.h"
 #include "core/diag.h"
+#include "cpu/x86_ops.h"
 #include "d3d/gpu_frame.h"
 #include "game/aspect_fix.h"
 #include "game/object_logger.h"
@@ -451,6 +452,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     }
     g_state.rt = SurfaceOf(g_buffers[1]);
     g_state.zs = SurfaceOf(g_depth);
+    game::rt_tracker::RecordActiveTargets(g_state);
     game::aspect_fix::OnSwap();
     UpdateViewportConstants();
     ApplyDefaultStates(ctx);
@@ -1688,4 +1690,41 @@ HLE_STDCALL(D3DDevice_End, 0) {
 void EndImmediate(X86Context&, uint8_t*) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));
+}
+
+// Burnout Revenge calls D3DDevice_SetRenderTargetFast (0x0038DAC0) directly from 0x000501AF
+// with LTCG ABI (pRenderTarget = [esp+4], pZStencil = ebx, ret 4). Without this override, the
+// original XDK routine pushes raw NV2A surface offsets (0x40210/0x40214) that Walk() ignores,
+// leaving g_state.rt/zs stuck on the previous target.
+X86_FUNC(sub_0038DAC0) {
+    (void)base;
+    const uint32_t saved_esp = ctx.esp;
+    uint32_t rt = R32(saved_esp + 4u);
+    const uint32_t zs = ctx.ebx;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        Walk(Dev(kDevPush));
+        if (!rt) rt = Dev(kDevRenderTarget);
+        const uint32_t old_rt = Dev(kDevRenderTarget);
+        const uint32_t old_zs = Dev(kDevDepth);
+        AddRef(ctx, rt);
+        SetDev(kDevRenderTarget, rt);
+        SetDev(kDevDepth, zs);
+        AddRef(ctx, zs);
+        Release(ctx, old_rt);
+        Release(ctx, old_zs);
+        g_state.rt = SurfaceOf(rt);
+        g_state.zs = SurfaceOf(zs);
+        game::rt_tracker::RecordActiveTargets(g_state);
+        uint32_t rw = 0, rh = 0;
+        gpu::SurfaceSize(g_state.rt, rw, rh);
+        LOG_FIRST(16, "d3d: SetRenderTargetFast rt=%08X(%ux%u) zs=%08X (vp=%ux%u)",
+                  rt, rw, rh, zs, g_state.viewport.w, g_state.viewport.h);
+        if (kDevBackBuffer != xdk::kUnknown && XDK_CDevice_Flags != xdk::kUnknown &&
+            rt == Dev(kDevBackBuffer)) {
+            SetDev(XDK_CDevice_Flags, Dev(XDK_CDevice_Flags) & ~0x100u);
+        }
+        UpdateViewportConstants();
+    }
+    ctx.esp = saved_esp + 8u;
 }

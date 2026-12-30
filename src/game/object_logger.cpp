@@ -333,7 +333,8 @@ void LogDrawState(const gpu::State& s) {
         AppendTag(tags, "BAD_VS_NO_REGS");
         severe = true;
     }
-    if (vs_prog && (!s.vs || s.vs->program.empty())) {
+    const bool synthetic_fvf_im = (s.vs != nullptr && s.vs->decl.empty() && s.vs->program.empty());
+    if (vs_prog && !synthetic_fvf_im && (!s.vs || s.vs->program.empty())) {
         AppendTag(tags, "VS_EMPTY_PROG");
         severe = true;
     }
@@ -357,16 +358,21 @@ void LogDrawState(const gpu::State& s) {
         const uint32_t eff_modes = modes ? modes : s.ps->def[54];
         for (uint32_t i = 0; i < 4u; ++i) {
             const uint32_t m = (eff_modes >> (i * 5u)) & 0x1Fu;
-            if (m != 0u) {
+            // Match shaders.cpp:844 — modes 0, 4, 5, 0xA, 0x11 do not fetch a texture.
+            const bool fetches_tex = (m != 0u && m != 4u && m != 5u && m != 0xAu && m != 0x11u);
+            if (fetches_tex) {
                 read_mask |= (1u << i);
                 if (!st[i].va) {
                     AppendTag(tags, "PROG_UNBOUND_TEX");
                     severe = true;
                 }
             } else if (st[i].va && ((s.ps->def[54] >> (i * 5u)) & 0x1Fu) != 0u) {
-                read_mask |= (1u << i);
-                AppendTag(tags, "PROG_MODE0_TEX");
-                severe = true;
+                const uint32_t def_m = (s.ps->def[54] >> (i * 5u)) & 0x1Fu;
+                if (def_m != 4u && def_m != 5u && def_m != 0xAu && def_m != 0x11u) {
+                    read_mask |= (1u << i);
+                    AppendTag(tags, "PROG_MODE0_TEX");
+                    severe = true;
+                }
             }
         }
     } else {
