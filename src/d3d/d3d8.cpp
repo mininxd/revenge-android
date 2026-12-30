@@ -659,11 +659,12 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     BindTargets(ctx, a[0], a[1]);
     const uint32_t rt = g_state.rt.header, zs = g_state.zs.header;
-    // SetRenderTarget resets the viewport to the whole target
+    // The XDK goes through SetViewport here, which clears the previous pass's scissors.
     uint32_t w;
     uint32_t h;
     gpu::SurfaceSize(g_state.rt, w, h);
     g_state.viewport = {0, 0, w, h, 0.0f, 1.0f};
+    g_state.scissor_count = 0;
     StoreViewport();
     {
         static std::unordered_set<uint64_t> s_rt_seen;
