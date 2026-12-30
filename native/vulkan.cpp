@@ -5746,7 +5746,7 @@ void VulkanBackend::UploadTarget(Target& t, const Surface& s) {
     Image tex;
     if (!PixelImage(tex, px, pitch, d.width, d.height)) return;
     float uv[4] = {0, 0, 1, 1};
-    Blit(t.img, {{0, 0}, {t.w, t.h}}, tex, uv, {.alpha = true, .over = over});
+    Blit(t.img, {{0, 0}, {t.w, t.h}}, tex, uv, {.alpha = true, .over = over}, t.msaa ? &t.msaa : nullptr);
     Retire(tex);
     t.epoch = DirtyEpoch(t.data);
     t.sig = MemSig(t.data, t.bytes);
