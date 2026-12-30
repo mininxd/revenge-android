@@ -26310,12 +26310,3 @@ X86_WEAK_FUNC(sub_FFFF0065, __imp__sub_FFFF0065)
 
 X86_FUNC(__imp__sub_FFFF0066) { x86_trap(ctx, 0xFFFF0066u, "not in this image"); }
 X86_WEAK_FUNC(sub_FFFF0066, __imp__sub_FFFF0066)
-
-X86_FUNC(__imp__sub_FFFF0067) { x86_trap(ctx, 0xFFFF0067u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0067, __imp__sub_FFFF0067)
-
-X86_FUNC(__imp__sub_FFFF0068) { x86_trap(ctx, 0xFFFF0068u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0068, __imp__sub_FFFF0068)
-
-X86_FUNC(__imp__sub_FFFF0069) { x86_trap(ctx, 0xFFFF0069u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0069, __imp__sub_FFFF0069)
