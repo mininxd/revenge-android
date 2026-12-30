@@ -308,13 +308,13 @@ XOnlineCleanup                                       = 0x35BA0B
 XOnlineStartup                                       = 0x35B90E
 
 [data]
-D3D_DeferredTextureState    = 0  # not found
+D3D_DeferredTextureState    = 0x39E118
 D3D_Device                  = 0x39E320
 D3D_DirtyFlags              = 0x3A07D0
-D3D_FvfShader               = 0  # not found
+D3D_FvfShader               = 0x39DE28
 D3D_IndexData               = 0  # not found
 D3D_pDevice                 = 0x3A07C8
-D3D_RenderState             = 0  # not found
+D3D_RenderState             = 0x3A07D8
 D3D_SimpleRenderStateEncode = 0x3EF668
 D3D_Streams                 = 0x39DF40
 DSound_HrtfFilters          = 0  # not found
@@ -328,15 +328,15 @@ XPP_MemoryUnitType          = 0x3A38C8
 # convention: a register (eax ebx ecx edx esi edi ebp) or "stack" for the next stack slot, which the callee pops
 [abi]
 CMiniport_LoadGammaRamp = ["eax", "edx"]
-# TODO: prove exact LTCG argument order for these 7 functions:
-# D3DDevice_GetVisibilityTestResult = ["?", "?", "?"]  # reads eax edx, pops 4
-# D3DDevice_SelectVertexShader = ["?", "?"]  # reads eax ebx, pops 0
+# TODO: prove exact LTCG argument order for unoverridden GetVisibilityTestResult & SetRenderTargetFast
+# D3DDevice_GetVisibilityTestResult = ["eax", "stack", "edx"]
+D3DDevice_SelectVertexShader = ["eax", "ebx"]
 D3DDevice_SetFlickerFilter = ["esi"]
-# D3DDevice_SetPixelShaderConstant = ["?", "?", "?"]  # reads eax ecx, pops 4
-# D3DDevice_SetRenderTargetFast = ["?", "?", "?"]  # reads ebx, pops 4
-# D3DDevice_SetShaderConstantMode = ["?"]  # reads eax, pops 0
+D3DDevice_SetPixelShaderConstant = ["ecx", "stack", "eax"]
+# D3DDevice_SetRenderTargetFast = ["stack", "ebx"]
+D3DDevice_SetShaderConstantMode = ["eax"]
 D3DDevice_SetTile = ["eax", "ecx"]
-# D3DResource_IsBusy = ["?"]  # reads ecx, pops 0
-# D3D_BlockOnTime = ["?", "?"]  # reads eax, pops 4
+D3DResource_IsBusy = ["ecx"]
+D3D_BlockOnTime = ["eax", "stack"]
 D3D_InternalRelease = ["esi"]
 Lock2DSurface = ["stack", "stack", "stack", "esi", "eax", "stack"]

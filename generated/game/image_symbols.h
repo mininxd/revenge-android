@@ -580,18 +580,18 @@
 #define HAS_shutdown 1
 #define SYM_socket 00379EB5
 #define HAS_socket 1
-#define SYM_D3D_DeferredTextureState 00000000
-#define HAS_D3D_DeferredTextureState 0
+#define SYM_D3D_DeferredTextureState 0039E118
+#define HAS_D3D_DeferredTextureState 1
 #define SYM_D3D_Device 0039E320
 #define HAS_D3D_Device 1
 #define SYM_D3D_DirtyFlags 003A07D0
 #define HAS_D3D_DirtyFlags 1
-#define SYM_D3D_FvfShader 00000000
-#define HAS_D3D_FvfShader 0
+#define SYM_D3D_FvfShader 0039DE28
+#define HAS_D3D_FvfShader 1
 #define SYM_D3D_IndexData 00000000
 #define HAS_D3D_IndexData 0
-#define SYM_D3D_RenderState 00000000
-#define HAS_D3D_RenderState 0
+#define SYM_D3D_RenderState 003A07D8
+#define HAS_D3D_RenderState 1
 #define SYM_D3D_SimpleRenderStateEncode 003EF668
 #define HAS_D3D_SimpleRenderStateEncode 1
 #define SYM_D3D_Streams 0039DF40
@@ -657,7 +657,12 @@
 #define XDK_XPP_Previous 0x8
 #define IMAGE_ABI(X) \
 	X(CMiniport_LoadGammaRamp, eax, edx) \
+	X(D3DDevice_SelectVertexShader, eax, ebx) \
 	X(D3DDevice_SetFlickerFilter, esi) \
+	X(D3DDevice_SetPixelShaderConstant, ecx, stack, eax) \
+	X(D3DDevice_SetShaderConstantMode, eax) \
 	X(D3DDevice_SetTile, eax, ecx) \
+	X(D3DResource_IsBusy, ecx) \
+	X(D3D_BlockOnTime, eax, stack) \
 	X(D3D_InternalRelease, esi) \
 	X(Lock2DSurface, stack, stack, stack, esi, eax, stack)
