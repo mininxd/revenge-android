@@ -18,9 +18,10 @@ node_modules/
 *.log
 *.tmp
 
-# Keystores (keep release.jks ignored unless intentionally managed)
+# Keystores (allow release.jks so CI updates install in place)
 *.keystore
 *.jks
+!release.jks
 
 # ==============================================================================
 # Game files & Copyrighted Assets (STRICT: NEVER commit game data to repository)

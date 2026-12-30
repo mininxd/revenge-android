@@ -522,7 +522,11 @@ public class RevengeActivity extends SDLActivity {
                     dismissDialog();
                     importing = importer.pick();
                 })
-                .setNegativeButton("I'll Copy Manually", (d, w) -> dismissDialog())
+                .setNegativeButton("Exit", (d, w) -> {
+                    dismissDialog();
+                    finishAffinity();
+                    System.exit(0);
+                })
                 .show();
     }
 
