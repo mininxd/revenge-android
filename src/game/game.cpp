@@ -2,6 +2,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "cpu/x86_ops.h"
+#include "game/object_logger.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -66,6 +67,7 @@ void Loaded() {
     static std::atomic<bool> s_loaded{false};
     if (s_loaded.exchange(true)) return;
 
+    game::objlog::Init();
     LOGI("hardware: committing MMIO apertures for NV2A, MCPX APU, and Flash ROM...");
 
     if (!mem::Commit(0xFD000000u, 0x01000000u)) {

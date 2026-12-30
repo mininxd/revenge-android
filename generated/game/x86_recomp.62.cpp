@@ -11682,6 +11682,94 @@ loc_0039615E:
 }
 X86_WEAK_FUNC(sub_00396080, __imp__sub_00396080)
 
+X86_FUNC(__imp__sub_00396190) {
+	X86_LOAD_FLAGS();
+	uint32_t ca = 0, cb = 0;
+	(void)ca; (void)cb;
+	// 00396190 push ebx
+	{ uint32_t v = (uint32_t)(ctx.ebx); X86_PUSH32(v); }
+	// 00396191 push ebp
+	{ uint32_t v = (uint32_t)(ctx.ebp); X86_PUSH32(v); }
+	// 00396192 push esi
+	{ uint32_t v = (uint32_t)(ctx.esi); X86_PUSH32(v); }
+	// 00396193 mov esi, [esp+0x10]
+	{ uint32_t ea = (uint32_t)(ctx.esp + 0x10u); ctx.esi = (uint32_t)(X86_MEM32(ea)); }
+	// 00396197 push edi
+	{ uint32_t v = (uint32_t)(ctx.edi); X86_PUSH32(v); }
+	// 00396198 mov edi, [0x003A07C8]
+	{ uint32_t ea = (uint32_t)(0x3A07C8u); ctx.edi = (uint32_t)(X86_MEM32(ea)); }
+	// 0039619E mov eax, [edi+0x784]
+	{ uint32_t ea = (uint32_t)(ctx.edi + 0x784u); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
+	// 003961A4 test eax, eax
+	{ uint32_t a = (uint32_t)(ctx.eax), b = (uint32_t)(ctx.eax); uint32_t r = (uint32_t)(a & b); ca = a; cb = b; cf = 0; of = 0; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
+	// 003961A6 mov ebx, esi
+	{ ctx.ebx = (uint32_t)(ctx.esi); }
+	// 003961A8 jnz 0x003961AD
+	if (((uint32_t)(ca & cb)) != 0) { goto loc_003961AD; }
+	// 003961AA lea ebx, [esi+0x01]
+	ctx.ebx = (uint32_t)((uint32_t)(ctx.esi + 0x1u));
+loc_003961AD:
+	// 003961AD test bl, 0x03
+	{ uint8_t a = (uint8_t)(((uint8_t)ctx.ebx)), b = (uint8_t)(0x3u); uint8_t r = (uint8_t)(a & b); ca = a; cb = b; cf = 0; of = 0; zf = r == 0; sf = (uint32_t)(r >> 7) & 1; pf = X86_PARITY(r); }
+	// 003961B0 mov ebp, [esp+0x1C]
+	{ uint32_t ea = (uint32_t)(ctx.esp + 0x1Cu); ctx.ebp = (uint32_t)(X86_MEM32(ea)); }
+	// 003961B4 jz 0x003961E5
+	if (((uint8_t)(ca & cb)) == 0) { goto loc_003961E5; }
+	// 003961B6 mov eax, [edi]
+	{ uint32_t ea = (uint32_t)(ctx.edi); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
+	// 003961B8 cmp eax, [edi+0x04]
+	{ uint32_t ea = (uint32_t)(ctx.edi + 0x4u); uint32_t a = (uint32_t)(ctx.eax), b = (uint32_t)(X86_MEM32(ea)); uint32_t r = (uint32_t)(a - b); ca = a; cb = b; cf = a < b; of = (uint32_t)(((a ^ b) & (a ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
+	// 003961BB jb 0x003961CB
+	if ((uint32_t)ca < (uint32_t)cb) { goto loc_003961CB; }
+	// 003961BD mov eax, [0x003A167C]
+	{ uint32_t ea = (uint32_t)(0x3A167Cu); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
+	// 003961C2 push eax
+	{ uint32_t v = (uint32_t)(ctx.eax); X86_PUSH32(v); }
+	// 003961C3 shr eax, 0x01
+	{ uint32_t a = (uint32_t)(ctx.eax); uint32_t c = (uint32_t)(0x1u) & 31; if (c) { uint32_t r = (uint32_t)((uint32_t)a >> c); cf = c <= 32 ? ((uint32_t)a >> (c - 1)) & 1 : 0; of = (uint32_t)(a >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); ctx.eax = (uint32_t)(r); } }
+	// 003961C5 push eax
+	{ uint32_t v = (uint32_t)(ctx.eax); X86_PUSH32(v); }
+	// 003961C6 call 0x00392570
+	X86_PUSH32(0x3961CBu); sub_00392570(ctx, base);
+loc_003961CB:
+	// 003961CB mov ecx, [esp+0x18]
+	{ uint32_t ea = (uint32_t)(ctx.esp + 0x18u); ctx.ecx = (uint32_t)(X86_MEM32(ea)); }
+	// 003961CF shl ebx, 0x04
+	{ uint32_t a = (uint32_t)(ctx.ebx); uint32_t c = (uint32_t)(0x4u) & 31; if (c) { uint32_t r = (uint32_t)((uint32_t)a << c); cf = c <= 32 ? ((uint32_t)a >> (32 - c)) & 1 : 0; of = ((uint32_t)(r >> 31) & 1) ^ cf; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); ctx.ebx = (uint32_t)(r); } }
+	// 003961D2 add ebx, ecx
+	{ uint32_t a = (uint32_t)(ctx.ebx); uint32_t b = (uint32_t)(ctx.ecx); uint32_t r = (uint32_t)(a + b); ctx.ebx = (uint32_t)(r); cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
+	// 003961D4 lea ecx, [ebx*4+0x41AD0]
+	ctx.ecx = (uint32_t)((uint32_t)(ctx.ebx * 4u + 0x41AD0u));
+	// 003961DB mov [eax], ecx
+	{ uint32_t ea = (uint32_t)(ctx.eax); X86_MEM32(ea) = (uint32_t)(ctx.ecx); }
+	// 003961DD mov [eax+0x04], ebp
+	{ uint32_t ea = (uint32_t)(ctx.eax + 0x4u); X86_MEM32(ea) = (uint32_t)(ctx.ebp); }
+	// 003961E0 add eax, 0x08
+	{ uint32_t a = (uint32_t)(ctx.eax); uint32_t b = (uint32_t)(0x8u); uint32_t r = (uint32_t)(a + b); ctx.eax = (uint32_t)(r); cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
+	// 003961E3 mov [edi], eax
+	{ uint32_t ea = (uint32_t)(ctx.edi); X86_MEM32(ea) = (uint32_t)(ctx.eax); }
+loc_003961E5:
+	// 003961E5 mov eax, [esp+0x18]
+	{ uint32_t ea = (uint32_t)(ctx.esp + 0x18u); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
+	// 003961E9 shl esi, 0x05
+	{ uint32_t a = (uint32_t)(ctx.esi); uint32_t c = (uint32_t)(0x5u) & 31; if (c) { uint32_t r = (uint32_t)((uint32_t)a << c); cf = c <= 32 ? ((uint32_t)a >> (32 - c)) & 1 : 0; of = ((uint32_t)(r >> 31) & 1) ^ cf; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); ctx.esi = (uint32_t)(r); } }
+	// 003961EC add esi, eax
+	{ uint32_t a = (uint32_t)(ctx.esi); uint32_t b = (uint32_t)(ctx.eax); uint32_t r = (uint32_t)(a + b); ctx.esi = (uint32_t)(r); cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
+	// 003961EE pop edi
+	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.edi = (uint32_t)(v); }
+	// 003961EF mov [esi*4+0x39E118], ebp
+	{ uint32_t ea = (uint32_t)(ctx.esi * 4u + 0x39E118u); X86_MEM32(ea) = (uint32_t)(ctx.ebp); }
+	// 003961F6 pop esi
+	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.esi = (uint32_t)(v); }
+	// 003961F7 pop ebp
+	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.ebp = (uint32_t)(v); }
+	// 003961F8 pop ebx
+	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.ebx = (uint32_t)(v); }
+	// 003961F9 ret 0x0C
+	ctx.esp += 16; return;
+}
+X86_WEAK_FUNC(sub_00396190, __imp__sub_00396190)
+
 X86_FUNC(__imp__sub_00396200) {
 	X86_LOAD_FLAGS();
 	uint32_t ca = 0, cb = 0;
@@ -11790,90 +11878,6 @@ X86_FUNC(__imp__sub_003962A0) {
 	X86_LOAD_FLAGS();
 	uint32_t ca = 0, cb = 0;
 	(void)ca; (void)cb;
-	goto loc_003962A0;
-loc_00396190:
-	// 00396190 push ebx
-	{ uint32_t v = (uint32_t)(ctx.ebx); X86_PUSH32(v); }
-	// 00396191 push ebp
-	{ uint32_t v = (uint32_t)(ctx.ebp); X86_PUSH32(v); }
-	// 00396192 push esi
-	{ uint32_t v = (uint32_t)(ctx.esi); X86_PUSH32(v); }
-	// 00396193 mov esi, [esp+0x10]
-	{ uint32_t ea = (uint32_t)(ctx.esp + 0x10u); ctx.esi = (uint32_t)(X86_MEM32(ea)); }
-	// 00396197 push edi
-	{ uint32_t v = (uint32_t)(ctx.edi); X86_PUSH32(v); }
-	// 00396198 mov edi, [0x003A07C8]
-	{ uint32_t ea = (uint32_t)(0x3A07C8u); ctx.edi = (uint32_t)(X86_MEM32(ea)); }
-	// 0039619E mov eax, [edi+0x784]
-	{ uint32_t ea = (uint32_t)(ctx.edi + 0x784u); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
-	// 003961A4 test eax, eax
-	{ uint32_t a = (uint32_t)(ctx.eax), b = (uint32_t)(ctx.eax); uint32_t r = (uint32_t)(a & b); ca = a; cb = b; cf = 0; of = 0; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
-	// 003961A6 mov ebx, esi
-	{ ctx.ebx = (uint32_t)(ctx.esi); }
-	// 003961A8 jnz 0x003961AD
-	if (((uint32_t)(ca & cb)) != 0) { goto loc_003961AD; }
-	// 003961AA lea ebx, [esi+0x01]
-	ctx.ebx = (uint32_t)((uint32_t)(ctx.esi + 0x1u));
-loc_003961AD:
-	// 003961AD test bl, 0x03
-	{ uint8_t a = (uint8_t)(((uint8_t)ctx.ebx)), b = (uint8_t)(0x3u); uint8_t r = (uint8_t)(a & b); ca = a; cb = b; cf = 0; of = 0; zf = r == 0; sf = (uint32_t)(r >> 7) & 1; pf = X86_PARITY(r); }
-	// 003961B0 mov ebp, [esp+0x1C]
-	{ uint32_t ea = (uint32_t)(ctx.esp + 0x1Cu); ctx.ebp = (uint32_t)(X86_MEM32(ea)); }
-	// 003961B4 jz 0x003961E5
-	if (((uint8_t)(ca & cb)) == 0) { goto loc_003961E5; }
-	// 003961B6 mov eax, [edi]
-	{ uint32_t ea = (uint32_t)(ctx.edi); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
-	// 003961B8 cmp eax, [edi+0x04]
-	{ uint32_t ea = (uint32_t)(ctx.edi + 0x4u); uint32_t a = (uint32_t)(ctx.eax), b = (uint32_t)(X86_MEM32(ea)); uint32_t r = (uint32_t)(a - b); ca = a; cb = b; cf = a < b; of = (uint32_t)(((a ^ b) & (a ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
-	// 003961BB jb 0x003961CB
-	if ((uint32_t)ca < (uint32_t)cb) { goto loc_003961CB; }
-	// 003961BD mov eax, [0x003A167C]
-	{ uint32_t ea = (uint32_t)(0x3A167Cu); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
-	// 003961C2 push eax
-	{ uint32_t v = (uint32_t)(ctx.eax); X86_PUSH32(v); }
-	// 003961C3 shr eax, 0x01
-	{ uint32_t a = (uint32_t)(ctx.eax); uint32_t c = (uint32_t)(0x1u) & 31; if (c) { uint32_t r = (uint32_t)((uint32_t)a >> c); cf = c <= 32 ? ((uint32_t)a >> (c - 1)) & 1 : 0; of = (uint32_t)(a >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); ctx.eax = (uint32_t)(r); } }
-	// 003961C5 push eax
-	{ uint32_t v = (uint32_t)(ctx.eax); X86_PUSH32(v); }
-	// 003961C6 call 0x00392570
-	X86_PUSH32(0x3961CBu); sub_00392570(ctx, base);
-loc_003961CB:
-	// 003961CB mov ecx, [esp+0x18]
-	{ uint32_t ea = (uint32_t)(ctx.esp + 0x18u); ctx.ecx = (uint32_t)(X86_MEM32(ea)); }
-	// 003961CF shl ebx, 0x04
-	{ uint32_t a = (uint32_t)(ctx.ebx); uint32_t c = (uint32_t)(0x4u) & 31; if (c) { uint32_t r = (uint32_t)((uint32_t)a << c); cf = c <= 32 ? ((uint32_t)a >> (32 - c)) & 1 : 0; of = ((uint32_t)(r >> 31) & 1) ^ cf; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); ctx.ebx = (uint32_t)(r); } }
-	// 003961D2 add ebx, ecx
-	{ uint32_t a = (uint32_t)(ctx.ebx); uint32_t b = (uint32_t)(ctx.ecx); uint32_t r = (uint32_t)(a + b); ctx.ebx = (uint32_t)(r); cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
-	// 003961D4 lea ecx, [ebx*4+0x41AD0]
-	ctx.ecx = (uint32_t)((uint32_t)(ctx.ebx * 4u + 0x41AD0u));
-	// 003961DB mov [eax], ecx
-	{ uint32_t ea = (uint32_t)(ctx.eax); X86_MEM32(ea) = (uint32_t)(ctx.ecx); }
-	// 003961DD mov [eax+0x04], ebp
-	{ uint32_t ea = (uint32_t)(ctx.eax + 0x4u); X86_MEM32(ea) = (uint32_t)(ctx.ebp); }
-	// 003961E0 add eax, 0x08
-	{ uint32_t a = (uint32_t)(ctx.eax); uint32_t b = (uint32_t)(0x8u); uint32_t r = (uint32_t)(a + b); ctx.eax = (uint32_t)(r); cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
-	// 003961E3 mov [edi], eax
-	{ uint32_t ea = (uint32_t)(ctx.edi); X86_MEM32(ea) = (uint32_t)(ctx.eax); }
-loc_003961E5:
-	// 003961E5 mov eax, [esp+0x18]
-	{ uint32_t ea = (uint32_t)(ctx.esp + 0x18u); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
-	// 003961E9 shl esi, 0x05
-	{ uint32_t a = (uint32_t)(ctx.esi); uint32_t c = (uint32_t)(0x5u) & 31; if (c) { uint32_t r = (uint32_t)((uint32_t)a << c); cf = c <= 32 ? ((uint32_t)a >> (32 - c)) & 1 : 0; of = ((uint32_t)(r >> 31) & 1) ^ cf; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); ctx.esi = (uint32_t)(r); } }
-	// 003961EC add esi, eax
-	{ uint32_t a = (uint32_t)(ctx.esi); uint32_t b = (uint32_t)(ctx.eax); uint32_t r = (uint32_t)(a + b); ctx.esi = (uint32_t)(r); cf = r < a; of = (uint32_t)(((a ^ r) & (b ^ r)) >> 31) & 1; zf = r == 0; sf = (uint32_t)(r >> 31) & 1; pf = X86_PARITY(r); }
-	// 003961EE pop edi
-	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.edi = (uint32_t)(v); }
-	// 003961EF mov [esi*4+0x39E118], ebp
-	{ uint32_t ea = (uint32_t)(ctx.esi * 4u + 0x39E118u); X86_MEM32(ea) = (uint32_t)(ctx.ebp); }
-	// 003961F6 pop esi
-	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.esi = (uint32_t)(v); }
-	// 003961F7 pop ebp
-	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.ebp = (uint32_t)(v); }
-	// 003961F8 pop ebx
-	{ uint32_t v = X86_MEM32(ctx.esp); ctx.esp += 4; ctx.ebx = (uint32_t)(v); }
-	// 003961F9 ret 0x0C
-	ctx.esp += 16; return;
-loc_003962A0:
 	// 003962A0 mov eax, [esp+0x08]
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x8u); ctx.eax = (uint32_t)(X86_MEM32(ea)); }
 	// 003962A4 cmp eax, 0x0C
@@ -12015,7 +12019,7 @@ loc_0039637A:
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x8u); X86_MEM32(ea) = (uint32_t)(ctx.eax); }
 	// 00396387 jmp 0x00396190
 	X86_BARRIER();
-	goto loc_00396190;
+	{ X86_SAVE_FLAGS(); sub_00396190(ctx, base); return; }
 }
 X86_WEAK_FUNC(sub_003962A0, __imp__sub_003962A0)
 

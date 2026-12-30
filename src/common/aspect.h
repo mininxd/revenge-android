@@ -6,16 +6,14 @@
 
 namespace game {
 
-// the output's shape, 4:3 at the narrowest: the frame is shown that wide
+// the output's shape, clamped between 4:3 and 16:9 so Xbox anamorphic widescreen never stretches on ultrawide phones
 inline float Aspect() {
-    // asked per HUD point: the desktop mode lookup only runs when the resolution setting changes
     static std::atomic<uint64_t> key{~0ull};
     static std::atomic<float> aspect{16.0f / 9.0f};
-    const app::Settings& s = app::Get();
-    uint64_t k = uint64_t(s.width) << 32 | s.height;
+    app::Mode m = app::Output();
+    uint64_t k = uint64_t(m.width) << 32 | m.height;
     if (key.exchange(k) != k) {
-        app::Mode m = app::Output();
-        aspect = std::max(float(m.width) / std::max(m.height, 1u), 4.0f / 3.0f);
+        aspect = std::clamp(float(m.width) / std::max(m.height, 1u), 4.0f / 3.0f, 16.0f / 9.0f);
     }
     return aspect;
 }

@@ -1,6 +1,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "crash_log.h"
+#include "game/object_logger.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -212,17 +213,23 @@ void Write(Level lv, const char* fmt, ...) {
                         t, LevelName(lv), tid, msg);
 
     // 2. Store in memory ring buffer and persist continuously to disk (ALWAYS RECORD)
-    std::lock_guard<std::mutex> lock(g_mutex);
-    g_ring[g_head] = LogEntry{t, lv, tid, msg};
-    g_head = (g_head + 1) % kRingCapacity;
-    if (g_count < kRingCapacity) g_count++;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_ring[g_head] = LogEntry{t, lv, tid, msg};
+        g_head = (g_head + 1) % kRingCapacity;
+        if (g_count < kRingCapacity) g_count++;
 
-    EnsureLogFileOpenLocked();
-    if (g_file) {
-        std::fprintf(g_file, "[%9.3f] [%-6s] [t%04x] %s\n", t, LevelName(lv), tid, msg);
-        if (lv == Level::Warn || lv == Level::Error) {
-            std::fflush(g_file);
+        EnsureLogFileOpenLocked();
+        if (g_file) {
+            std::fprintf(g_file, "[%9.3f] [%-6s] [t%04x] %s\n", t, LevelName(lv), tid, msg);
+            if (lv == Level::Warn || lv == Level::Error) {
+                std::fflush(g_file);
+            }
         }
+    }
+
+    if (lv == Level::Warn || lv == Level::Error) {
+        game::objlog::LogHostEvent(lv == Level::Error, msg);
     }
 }
 

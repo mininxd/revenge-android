@@ -8042,7 +8042,6 @@ void VulkanBackend::UploadXboxButtons() {
             void* data = SDL_LoadFile(asset.c_str(), &sz);
             if (!data || sz != kBtnBytes) {
                 if (data) SDL_free(data);
-                LOGW("vulkan: missing or invalid %s (%zu bytes)", asset.c_str(), sz);
                 continue;
             }
             if (!CreateImage(xbox_btns_[st][i], VK_FORMAT_R8G8B8A8_UNORM, kBtnDim, kBtnDim, 1, 1, 1, kSampled,
@@ -8456,8 +8455,10 @@ void VulkanBackend::Present(const Surface& front) {
                     const uint32_t hz = uint32_t(std::lround(host::DisplayRefreshHz()));
                     eff_cap = (hz > 33u) ? (hz - 3u) : 60u;
                 }
+                const uint32_t guest_cap = game::g_guest_fps_cap.load(std::memory_order_relaxed);
+                eff_cap = std::min(eff_cap, std::max(guest_cap, 15u));
                 pt.desiredPresentTime = surface_sync::NextAlignedPresentNs(
-                    surface_sync::MonoNowNs(), 1000000000ull / std::max(eff_cap, 30u), last_desired_present_ns_);
+                    surface_sync::MonoNowNs(), 1000000000ull / std::max(eff_cap, 15u), last_desired_present_ns_);
                 pti.swapchainCount = 1;
                 pti.pTimes = &pt;
                 pi.pNext = &pti;

@@ -436,6 +436,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     CreateBuffers(p);
     EnsureBackend(p.width, p.height);
     g_state = gpu::State{};
+    g_state.rs[gpu::kRsPresentationInterval] = p.interval ? p.interval : 0x80000001u;
     g_state.viewport = {0, 0, p.width, p.height, 0.0f, 1.0f};
     ApplyDeviceTargets();
     StoreViewport();
@@ -696,13 +697,35 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         }
     }
     if (do_wait) gpu::WaitGpuFrame(wait_frame);
-    const uint32_t adpf_fps = (app::Get().fps_cap >= 30u && app::Get().fps_cap != app::kFpsCapRefresh)
-                                  ? app::Get().fps_cap
-                                  : std::max(game::Opt().dynamic_target_fps, 60u);
-    surface_sync::EndWorkFrame(adpf_fps);
-    app::PaceFrame();
+    uint32_t pi = g_state.rs[gpu::kRsPresentationInterval];
+    if (kRenderState) {
+        const uint32_t mem_pi = R32(kRenderState + gpu::kRsPresentationInterval * 4u);
+        if (mem_pi) {
+            pi = mem_pi;
+            g_state.rs[gpu::kRsPresentationInterval] = mem_pi;
+        }
+    }
+    uint32_t guest_cap = 60u;
+    switch (pi) {
+        case 2u: case 0x80000002u: guest_cap = 30u; break;
+        case 3u: case 0x80000003u: guest_cap = 20u; break;
+        case 4u: case 0x80000004u: guest_cap = 15u; break;
+        default: guest_cap = 60u; break;
+    }
+    const uint32_t user_cap = app::Get().fps_cap;
+    const uint32_t eff_cap = (user_cap >= 30u && user_cap != app::kFpsCapRefresh)
+                                 ? std::min(user_cap, guest_cap)
+                                 : guest_cap;
+    static std::atomic<uint32_t> s_last_pi{0xFFFFFFFFu};
+    if (s_last_pi.exchange(pi, std::memory_order_relaxed) != pi) {
+        LOGI("d3d: presentation interval %08X -> cap %u fps (guest=%u, user=%u)", pi, eff_cap, guest_cap, user_cap);
+    }
+    game::g_guest_fps_cap.store(guest_cap, std::memory_order_relaxed);
+    surface_sync::EndWorkFrame(eff_cap);
+    surface_sync::PaceTarget(eff_cap);
     surface_sync::BeginWorkFrame();
     game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dSwapNoLock);
+    game::objlog::OnSwapSummary();
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     RotateBuffers();
     g_state.rt = SurfaceOf(Dev(kDevRenderTarget));
@@ -1654,34 +1677,4 @@ HLE_STDCALL(D3DDevice_End, 0) {
 void EndImmediate(X86Context&, uint8_t*) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));
-}
-
-// Inlined push buffer advance and commit
-X86_EXTERN_FUNC(sub_004163B0);
-X86_FUNC(sub_004163B0) {
-    uint32_t end = X86_MEM32(ctx.esp + 4);
-    uint32_t pDev = R32(kDevicePtr);
-    if (pDev) W32(pDev, end);
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
-    Walk(end);
-    ctx.esp += 8;
-}
-
-// Inlined D3DDevice_DrawIndexedVerticesUP(prim, count, pIndices, pVertices, stride)
-X86_EXTERN_FUNC(sub_004176E0);
-X86_FUNC(sub_004176E0) {
-    uint32_t prim = X86_MEM32(ctx.esp + 4);
-    uint32_t count = X86_MEM32(ctx.esp + 8);
-    uint32_t pIndices = X86_MEM32(ctx.esp + 12);
-    uint32_t pVertices = X86_MEM32(ctx.esp + 16);
-    uint32_t stride = X86_MEM32(ctx.esp + 20);
-
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
-    Walk(Dev(kDevPush));
-
-    if (count && pIndices && pVertices) {
-        DrawIndexedUp(prim, count, HostPtr(pIndices), HostPtr(pVertices), stride);
-    }
-    ctx.eax = 0;
-    ctx.esp += 24;
 }

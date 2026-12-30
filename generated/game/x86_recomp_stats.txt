@@ -1,4 +1,4 @@
-functions 25987
+functions 25988
 instructions 1082298
 unimplemented aaa 16
 unimplemented aad 12

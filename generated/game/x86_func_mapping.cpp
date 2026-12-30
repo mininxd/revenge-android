@@ -25595,6 +25595,7 @@ const X86FuncMapping X86FuncMappings[] = {
 	{0x395FF0u, sub_00395FF0},
 	{0x396020u, sub_00396020},
 	{0x396080u, sub_00396080},
+	{0x396190u, sub_00396190},
 	{0x396200u, sub_00396200},
 	{0x396250u, sub_00396250},
 	{0x3962A0u, sub_003962A0},
@@ -26286,27 +26287,3 @@ X86_WEAK_FUNC(sub_FFFF005D, __imp__sub_FFFF005D)
 
 X86_FUNC(__imp__sub_FFFF005E) { x86_trap(ctx, 0xFFFF005Eu, "not in this image"); }
 X86_WEAK_FUNC(sub_FFFF005E, __imp__sub_FFFF005E)
-
-X86_FUNC(__imp__sub_FFFF005F) { x86_trap(ctx, 0xFFFF005Fu, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF005F, __imp__sub_FFFF005F)
-
-X86_FUNC(__imp__sub_FFFF0060) { x86_trap(ctx, 0xFFFF0060u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0060, __imp__sub_FFFF0060)
-
-X86_FUNC(__imp__sub_FFFF0061) { x86_trap(ctx, 0xFFFF0061u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0061, __imp__sub_FFFF0061)
-
-X86_FUNC(__imp__sub_FFFF0062) { x86_trap(ctx, 0xFFFF0062u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0062, __imp__sub_FFFF0062)
-
-X86_FUNC(__imp__sub_FFFF0063) { x86_trap(ctx, 0xFFFF0063u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0063, __imp__sub_FFFF0063)
-
-X86_FUNC(__imp__sub_FFFF0064) { x86_trap(ctx, 0xFFFF0064u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0064, __imp__sub_FFFF0064)
-
-X86_FUNC(__imp__sub_FFFF0065) { x86_trap(ctx, 0xFFFF0065u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0065, __imp__sub_FFFF0065)
-
-X86_FUNC(__imp__sub_FFFF0066) { x86_trap(ctx, 0xFFFF0066u, "not in this image"); }
-X86_WEAK_FUNC(sub_FFFF0066, __imp__sub_FFFF0066)

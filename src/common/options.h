@@ -54,6 +54,7 @@ bool HasLanguages();
 bool LanguageAvailable(const std::string& code);
 void Loaded();
 inline std::atomic<float> g_fps{0};
+inline std::atomic<uint32_t> g_guest_fps_cap{60u};
 inline std::atomic<bool> g_hide_hud{false};
 inline std::atomic<float> g_zoom{1.0f};
 inline std::atomic<bool> g_focus_paused{false};
