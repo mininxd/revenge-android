@@ -61,7 +61,7 @@ bool Firing() { return false; }
 bool LookActive() { return false; }
 void AddLook(float, float) {}
 void BuildOverlay(std::vector<Quad>& out, float, float) { out.clear(); }
-bool LoadSkin(std::vector<uint8_t>&, int&, int&) { return false; }
+bool LoadSkin(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
 void SetSkinReady(bool) {}
 
 const char* LayoutName() { return "Off"; }

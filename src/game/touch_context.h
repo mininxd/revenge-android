@@ -8,10 +8,11 @@ namespace game {
 
 enum class UiContext : uint8_t {
     MainMenu = 0,
-    Gameplay = 1,
-    Loading = 2,
-    FmvUnskippable = 3,
-    FmvSkippable = 4,
+    Garage = 1,
+    Gameplay = 2,
+    Loading = 3,
+    FmvUnskippable = 4,
+    FmvSkippable = 5,
 };
 
 struct TouchTelemetry {
