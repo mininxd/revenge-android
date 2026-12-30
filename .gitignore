@@ -1,35 +1,51 @@
-# Gradle files
+# Gradle & Android build
 .gradle/
 build/
-.kotlin/
-
-# Local configuration file (sdk path, etc)
+app/build/
 local.properties
-
-# Log/OS Files
-*.log
-
-# Android Studio generated files and folders
-captures/
-.externalNativeBuild/
-.cxx/
-*.aab
+third_party/
 *.apk
-output-metadata.json
+out/
+build-host/
+node_modules/
 
-# IntelliJ
-*.iml
+# IDE & Editor files
 .idea/
-misc.xml
-deploymentTargetDropDown.xml
-render.experimental.xml
+*.iml
+.vscode/
 
-# Keystore files
-*.jks
+# Logs & temp files
+*.log
+*.tmp
+
+# Keystores (keep release.jks ignored unless intentionally managed)
 *.keystore
+*.jks
 
-# Google Services (e.g. APIs or Firebase)
-google-services.json
+# ==============================================================================
+# Game files & Copyrighted Assets (STRICT: NEVER commit game data to repository)
+# ==============================================================================
+/assets/
+/iso/
+*.iso
+*.xbe
+*.bin
+*.xiso
+*.dat
+*.dat_*
+*.xbck
+*.xsb
+*.xwb
+*.xmv
+*.bgv
+*.bgs
+*.bin
+*.tex
+game_files/
+extracted/
+discs/
+assets_game/
+roms/
 
-# Android Profiling
-*.hprof
+__pycache__/
+*.pyc
