@@ -21,7 +21,7 @@
 **Revenge** is **not** a CPU emulator. The original Xbox executable (`default.xbe`, Title ID `0x45410076`, XDK `5849`) is translated ahead-of-time into native C++ and compiled directly to ARM64 machine code (`libmain.so`):
 
 - **Static Recompilation (`XboxXBERecomp`)**: The x86 game code is lifted across **64 C++ partitions** in `generated/game/` (`x86_recomp.0.cpp` – `x86_recomp.63.cpp`):
-  - **25,987 functions** and **1,082,298 instructions** (489 jump tables)
+  - **25,988 functions** and **1,082,298 instructions** (489 jump tables)
   - Pinned to `XboxXBERecomp` commit `99078b119b5d5e0d1d6afb1390e29437c0c984c0` for portable Clang/GCC Android NDK compilation.
   - Expected reference `default.xbe` SHA-1: `9eed1111ef36fbcf85f1646ae8c1d1712eaedba1`
 - **Graphics**: Direct3D 8 (XDK 5849) translated to **Vulkan 1.1** on a dedicated render thread (`src/d3d/`, `native/vk_*.cpp`), with custom Adreno/Turnip driver loading support via `libadrenotools`.
@@ -30,7 +30,7 @@
 - **Filesystem & Storage**: Automatic XDVDFS (`.iso` / `.xiso`) mounting and extracted-folder discovery with case-insensitive Xbox path lookup (`src/kernel/files.cpp`, `native/game_files.cpp`).
 
 ### Bring-Up Status (D3D8LTCG)
-Burnout Revenge uses link-time code generation (`D3D8LTCG`). `xbe_symbols` automatically resolved **184 / 290** XDK library functions and **9 / 15** data symbols. Several LTCG functions with custom register calling conventions and missing D3D globals are noted inside [config/game.toml](config/game.toml) and will be finalized during hardware/runtime bring-up.
+Burnout Revenge uses link-time code generation (`D3D8LTCG`). [config/game.toml](config/game.toml) maps **196 / 290** XDK library functions and **12 / 15** data symbols, including manually verified addresses. Device creation calls the recompiled `D3D_InitDefaultState` at `0x393E10` to initialize transforms, render states, and all four texture stages.
 
 ---
 

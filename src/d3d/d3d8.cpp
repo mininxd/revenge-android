@@ -262,6 +262,9 @@ void SetComplex(uint32_t rs, uint32_t v) {
 void ApplyDefaultStates(X86Context& ctx) {
 #if HAS_D3D_InitDefaultState
     GUEST_CALL(D3D_InitDefaultState, ctx, {});
+    // The initializer also writes push commands and patches stage 0's color/alpha ops inline.
+    Walk(Dev(kDevPush));
+    SyncDeferred();
 #else
     (void)ctx;
     LOG_FIRST(1, "d3d: the image has no D3D_InitDefaultState, default states were not applied");
@@ -292,6 +295,7 @@ constexpr uint32_t kPpWidth = 0;
 constexpr uint32_t kPpHeight = 4;
 constexpr uint32_t kPpFormat = 8;
 constexpr uint32_t kPpCount = 12;
+constexpr uint32_t kPpMultiSampleType = 0x10;
 constexpr uint32_t kPpAutoDepth = 0x20;
 constexpr uint32_t kPpDepthFormat = 0x24;
 constexpr uint32_t kPpFlags = 0x28;
@@ -302,6 +306,7 @@ struct PresentParams {
     uint32_t height;
     uint32_t format;
     uint32_t count;
+    uint32_t multi_sample_type;
     uint32_t auto_depth;
     uint32_t depth_format;
     uint32_t interval;
@@ -313,12 +318,25 @@ PresentParams ReadPresentParams(uint32_t pp) {
     p.height = R32(pp + kPpHeight);
     p.format = R32(pp + kPpFormat);
     p.count = std::max<uint32_t>(R32(pp + kPpCount), 1);
+    p.multi_sample_type = R32(pp + kPpMultiSampleType);
     p.auto_depth = R32(pp + kPpAutoDepth);
     p.depth_format = R32(pp + kPpDepthFormat);
     p.interval = R32(pp + kPpInterval);
     if (!p.width) p.width = 640;
     if (!p.height) p.height = 480;
     return p;
+}
+
+// D3D_InitDefaultState skips these three states. The XDK sets them from the
+// presentation parameters in the framebuffer setup at 0x395040.
+void SetFrameBufferStates(const PresentParams& p) {
+    constexpr uint32_t kRsSwapFilter = 126;
+    const uint32_t ms = p.multi_sample_type;
+    const uint32_t filter = (ms & 0x100) ? 4 : (ms & 0x200) ? 5 : 2;
+    const uint32_t mode = (ms & 0x1000) ? ((ms & 0xFF) == 0x21 ? 1 : 2) : 0;
+    SetComplex(kRsSwapFilter, filter);
+    SetComplex(gpu::kRsPresentationInterval, p.interval);
+    SetComplex(gpu::kRsMultiSampleMode, mode);
 }
 
 void CreateBuffers(const PresentParams& p) {
@@ -437,7 +455,8 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     CreateBuffers(p);
     EnsureBackend(p.width, p.height);
     g_state = gpu::State{};
-    g_state.rs[gpu::kRsPresentationInterval] = p.interval ? p.interval : 0x80000001u;
+    gpu::MarkStateDirty(gpu::kDirtyAll);
+    SetFrameBufferStates(p);
     g_state.viewport = {0, 0, p.width, p.height, 0.0f, 1.0f};
     ApplyDeviceTargets();
     StoreViewport();
