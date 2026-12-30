@@ -2712,9 +2712,12 @@ bool HasStencil(VkFormat f) {
 class VulkanBackend final : public Backend {
 public:
     ~VulkanBackend() override {
-        if (dev_ && feats_.occlusionQueryPrecise) {
+        if (dev_) {
             vkDeviceWaitIdle(dev_);
-            for (Frame& f : frames_) f.visibility.Destroy(dev_);
+            for (Frame& f : frames_) {
+                if (feats_.occlusionQueryPrecise) f.visibility.Destroy(dev_);
+                if (f.ts_pool) vkDestroyQueryPool(dev_, f.ts_pool, nullptr);
+            }
         }
     }
     bool Init(uint32_t width, uint32_t height) override;
@@ -2761,10 +2764,15 @@ private:
         Alloc last_vsc_alloc{};
         bool has_last_vsc = false;
         DrawConstants last_dc{};
+        size_t last_dc_bytes = 0;
         Alloc last_dc_alloc{};
         bool has_last_dc = false;
         std::unordered_map<uint64_t, CachedBuf> buf_cache;
         VisibilityQueries visibility;
+        VkQueryPool ts_pool = VK_NULL_HANDLE;
+        bool ts_init = false;
+        bool ts_active = false;
+        bool ts_tainted = false;
         uint64_t value = 0;  // the timeline's value once the GPU is past this frame
         std::vector<Image> images;
         std::vector<Buffer> buffers;
@@ -2836,11 +2844,11 @@ private:
     void Submit(bool wait, bool present);
     void SubmitSceneCb(Frame& f);
     void SubmitPresentCb(Frame& f, bool present);
-    void WaitValue(uint64_t v);
+    void WaitValue(uint64_t v, vk_perf::WaitSource source = vk_perf::WaitSource::Other);
     uint64_t Completed();
     VkFence SubmitFence(uint64_t value);
     void PollFences();
-    void ResetFrame(Frame& f);
+    void ResetFrame(Frame& f, vk_perf::WaitSource source = vk_perf::WaitSource::ResetFrame);
     void Transition(Image& im, VkImageLayout to);
     void BeginRender(Image* color, Image* depth, Image* resolve = nullptr, bool dont_care_c = false);
     void BeginRenderClear(Image* color, Image* depth, bool clear_c, const float cc[4], bool clear_z, float z,
@@ -3047,6 +3055,8 @@ private:
     std::mutex pso_cache_lock_;
     std::vector<PsoKey> pso_records_;
     std::unordered_set<uint64_t> pso_record_hashes_;
+    std::unordered_map<uint64_t, uint64_t> pso_hits_;
+    bool pso_hits_dirty_ = false;
     size_t pso_saved_count_ = 0;
     std::atomic<bool> cache_saving_{false};
     std::atomic<bool> pso_saving_{false};
@@ -3148,7 +3158,12 @@ private:
     uint64_t mru_ph_ = 0;
     VkShaderModule mru_ps_ = VK_NULL_HANDLE;
     uint64_t mru_pso_hash_ = 0;
+    uint64_t mru_pso_hits_ = 0;
     VkPipeline mru_pso_pipe_ = VK_NULL_HANDLE;
+    bool timestamp_ok_ = false;
+    float timestamp_period_ns_ = 0.0f;
+    float last_gpu_scene_ms_ = -1.0f;
+    DrawConstants scratch_dc_{};
 
     std::unordered_map<uint64_t, VkShaderModule> modules_;
     std::unordered_map<uint64_t, uint64_t> shader_src_;
@@ -3259,23 +3274,23 @@ void VulkanBackend::InitCacheBudgets() {
         total_ram_mb = (uint64_t(pages) * uint64_t(page_sz)) >> 20;
     }
     if (total_ram_mb >= 10000) {
-        static_buf_budget_ = 384ull << 20;
-        tex_budget_ = 512ull << 20;
-        max_static_buf_entries_ = 49152u;
-        static_bufs_kept_ = 32768u;
-        textures_kept_ = 8192u;
-    } else if (total_ram_mb >= 5800) {
         static_buf_budget_ = 256ull << 20;
         tex_budget_ = 384ull << 20;
         max_static_buf_entries_ = 32768u;
         static_bufs_kept_ = 24576u;
         textures_kept_ = 6144u;
-    } else {
-        static_buf_budget_ = 160ull << 20;
+    } else if (total_ram_mb >= 5800) {
+        static_buf_budget_ = 128ull << 20;
         tex_budget_ = 256ull << 20;
-        max_static_buf_entries_ = 20480u;
-        static_bufs_kept_ = 14336u;
+        max_static_buf_entries_ = 24576u;
+        static_bufs_kept_ = 16384u;
         textures_kept_ = 4096u;
+    } else {
+        static_buf_budget_ = 96ull << 20;
+        tex_budget_ = 192ull << 20;
+        max_static_buf_entries_ = 16384u;
+        static_bufs_kept_ = 10240u;
+        textures_kept_ = 3072u;
     }
     static_bufs_.reserve(static_bufs_kept_);
     textures_.reserve(textures_kept_);
@@ -3456,6 +3471,8 @@ bool VulkanBackend::PickDevice() {
             api_ = api;
             host::SetGpuInfo(p.deviceName, VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api));
             qfam_ = q;
+            timestamp_ok_ = (qs[q].timestampValidBits > 0u && p.limits.timestampPeriod > 0.0f);
+            timestamp_period_ns_ = p.limits.timestampPeriod;
             dev_exts_ = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
             auto want = [&](const char* name) {
                 if (HasExtension(ext, name)) dev_exts_.push_back(name);
@@ -3590,6 +3607,8 @@ bool VulkanBackend::CreateDevice() {
     depth_fmt_ = usable(VK_FORMAT_D24_UNORM_S8_UINT) ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
     vkdrv::OnPhysicalDeviceSelected(instance_, pd_, props_, api_, dev_exts_, is_powervr_, is_panvk_,
                                     bc_, dynamic_, timeline_ok_, color_fmt_, depth_fmt_);
+    LOGR("[INFO] vulkan: features occlusionQueryPrecise=%d timestampOk=%d(period=%.2fns)",
+         feats_.occlusionQueryPrecise ? 1 : 0, timestamp_ok_ ? 1 : 0, timestamp_period_ns_);
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(pd_, depth_fmt_, &fp);
     depth_linear_ = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
@@ -3898,10 +3917,41 @@ void VulkanBackend::WarmShaderAndPipelineCache() {
     }
     if (meta_ok) {
         constexpr size_t kMaxWarmPipelines = 4096u;
+        std::unordered_map<uint64_t, uint64_t> hot_hits;
+        {
+            std::ifstream hf(pso_dir / "hot.list");
+            std::string hline;
+            uint64_t hh = 0, hc = 0;
+            while (std::getline(hf, hline) && hot_hits.size() < kMaxWarmPipelines * 2u) {
+                if (std::sscanf(hline.c_str(), "%llx %llu",
+                                reinterpret_cast<unsigned long long*>(&hh),
+                                reinterpret_cast<unsigned long long*>(&hc)) == 2 && hc > 0u) {
+                    hot_hits[hh] = hc;
+                }
+            }
+        }
+        struct WarmEntry {
+            uint64_t hits;
+            uint64_t hash;
+            std::filesystem::path path;
+        };
+        std::vector<WarmEntry> entries;
         for (const auto& ent : std::filesystem::directory_iterator(pso_dir, ec)) {
-            if (total_keys >= kMaxWarmPipelines) break;
+            if (entries.size() >= kMaxWarmPipelines) break;
             if (!ent.is_regular_file(ec) || ent.path().extension() != ".pso") continue;
-            std::ifstream f(ent.path(), std::ios::binary | std::ios::ate);
+            uint64_t fh = 0;
+            std::sscanf(ent.path().stem().string().c_str(), "%llx",
+                        reinterpret_cast<unsigned long long*>(&fh));
+            auto hit = hot_hits.find(fh);
+            const uint64_t hits = (hit != hot_hits.end()) ? hit->second : 0u;
+            entries.push_back({hits, fh, ent.path()});
+        }
+        std::sort(entries.begin(), entries.end(), [](const WarmEntry& a, const WarmEntry& b) {
+            if (a.hits != b.hits) return a.hits > b.hits;
+            return a.hash < b.hash;
+        });
+        for (const WarmEntry& we : entries) {
+            std::ifstream f(we.path, std::ios::binary | std::ios::ate);
             if (!f || f.tellg() != std::streamsize(sizeof(PsoKey))) continue;
             PsoKey k{};
             f.seekg(0);
@@ -3919,9 +3969,10 @@ void VulkanBackend::WarmShaderAndPipelineCache() {
             if (pso_record_hashes_.insert(h).second) {
                 pso_records_.push_back(k);
             }
+            if (we.hits > 0u) pso_hits_[h] = we.hits;
             const auto elapsed_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-            if (elapsed_ms < 1200) {
+            if (elapsed_ms < 2000) {
                 if (EnsurePipeline(k, vit->second, pit->second, false) != VK_NULL_HANDLE) {
                     ++warmed_pipes;
                 }
@@ -3932,7 +3983,8 @@ void VulkanBackend::WarmShaderAndPipelineCache() {
     } else if (!ec) {
         std::vector<std::filesystem::path> stale;
         for (const auto& ent : std::filesystem::directory_iterator(pso_dir, ec)) {
-            if (ent.is_regular_file(ec) && ent.path().extension() == ".pso") {
+            if (ent.is_regular_file(ec) &&
+                (ent.path().extension() == ".pso" || ent.path().filename() == "hot.list")) {
                 stale.push_back(ent.path());
             }
         }
@@ -3965,6 +4017,12 @@ bool VulkanBackend::CreateFrames() {
         f.cb = cbs[0];
         f.present_cb = cbs[1];
         if (feats_.occlusionQueryPrecise) f.visibility.Create(dev_);
+        if (timestamp_ok_) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            qi.queryCount = 2;
+            if (vkCreateQueryPool(dev_, &qi, nullptr, &f.ts_pool) != VK_SUCCESS) f.ts_pool = VK_NULL_HANDLE;
+        }
         if (!CreateBuffer(f.upload, kUploadSize,
                           VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                               VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
@@ -4164,7 +4222,8 @@ VulkanBackend::Alloc VulkanBackend::UploadCached(const uint8_t* src, uint32_t by
             // Cap total tracked keys so transient dynamic buffers never bloat static_bufs_, and NEVER split
             // an active render pass on mobile TBDR GPUs: promotions are gently paced outside render passes in FlushPendingPromotes().
             ++frame_buf_lookups_;
-            const size_t max_promotes_frame = (last_raw_frame_ms_ > 28.0f) ? 6u : 16u;
+            const size_t max_promotes_frame =
+                (last_raw_frame_ms_ > 28.0f) ? 4u : (last_raw_frame_ms_ > 18.0f) ? 8u : 16u;
             StaticBuf* sb_ptr = nullptr;
             const uint32_t sb_slot = FastCacheIdx(key);
             if (sbuf_mru_[sb_slot].ptr && sbuf_mru_[sb_slot].key == key) {
@@ -4294,6 +4353,26 @@ void VulkanBackend::Begin(bool new_frame) {
     if (new_frame) {
         f.visibility.Resolve(dev_);
         f.visibility.Reset(Cb());
+        if (f.ts_pool) {
+            if (f.ts_active && !f.ts_tainted) {
+                uint64_t ts[2] = {};
+                if (vkGetQueryPoolResults(dev_, f.ts_pool, 0, 2, sizeof(ts), ts, sizeof(uint64_t),
+                                          VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] >= ts[0]) {
+                    const float gpu_ms = float(double(ts[1] - ts[0]) * double(timestamp_period_ns_) / 1e6);
+                    if (gpu_ms >= 0.0f && gpu_ms <= 500.0f) {
+                        last_gpu_scene_ms_ = gpu_ms;
+                        vk_perf::RecordGpuTimeMs(gpu_ms);
+                    }
+                }
+            }
+            vkCmdResetQueryPool(Cb(), f.ts_pool, 0, 2);
+            vkCmdWriteTimestamp(Cb(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.ts_pool, 0);
+            f.ts_init = true;
+            f.ts_active = true;
+            f.ts_tainted = false;
+        }
+    } else if (f.ts_active) {
+        f.ts_tainted = true;
     }
     f.dummy_vc = {};
     f.has_last_vsc = false;
@@ -4356,7 +4435,7 @@ VkFence VulkanBackend::SubmitFence(uint64_t value) {
     return f;
 }
 
-void VulkanBackend::WaitValue(uint64_t v) {
+void VulkanBackend::WaitValue(uint64_t v, vk_perf::WaitSource source) {
     if (!v || Completed() >= v) return;
     if (!timeline_ok_) {
         // Pin the target fence with a waiter refcount and drop fence_lock_ across vkWaitForFences
@@ -4376,8 +4455,10 @@ void VulkanBackend::WaitValue(uint64_t v) {
         }
         if (target_fence != VK_NULL_HANDLE) {
             game::objlog::BumpRenderStat(game::objlog::RenderStat::VkWaitValBlocked);
-            vk_perf::RecordWaitValueBlocked();
+            const auto wt0 = std::chrono::steady_clock::now();
             vkWaitForFences(dev_, 1, &target_fence, VK_TRUE, UINT64_MAX);
+            const float wms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wt0).count();
+            vk_perf::RecordWaitValue(wms, source);
             std::lock_guard lock(fence_lock_);
             for (Pending& p : pending_) {
                 if (p.fence == target_fence) {
@@ -4394,13 +4475,15 @@ void VulkanBackend::WaitValue(uint64_t v) {
     wi.pSemaphores = &timeline_;
     wi.pValues = &v;
     game::objlog::BumpRenderStat(game::objlog::RenderStat::VkWaitValBlocked);
-    vk_perf::RecordWaitValueBlocked();
+    const auto wt0 = std::chrono::steady_clock::now();
     wait_semaphores_(dev_, &wi, UINT64_MAX);
+    const float wms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wt0).count();
+    vk_perf::RecordWaitValue(wms, source);
 }
 
 // the frame's garbage freed and its pools reset, once the GPU is past it
-void VulkanBackend::ResetFrame(Frame& f) {
-    WaitValue(f.value);
+void VulkanBackend::ResetFrame(Frame& f, vk_perf::WaitSource source) {
+    WaitValue(f.value, source);
     for (Image& im : f.images) Destroy(im);
     for (Buffer& b : f.buffers) Destroy(b);
     f.images.clear();
@@ -4465,7 +4548,7 @@ void VulkanBackend::Submit(bool wait, bool present) {
     f.value = signal;
     if (wait) {
         if (!present) vk_perf::RecordMidSubmit();
-        ResetFrame(f);
+        ResetFrame(f, vk_perf::WaitSource::SubmitWait);
         vkResetCommandPool(dev_, f.pool, 0);
         Begin();
     }
@@ -5324,14 +5407,26 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkS
     uint64_t h = Hash(&k, sizeof(k));
     if (mru_pso_pipe_ != VK_NULL_HANDLE && mru_pso_hash_ == h) {
         ++perf_pso_hits_;
+        if (record) ++mru_pso_hits_;
         return mru_pso_pipe_;
     }
+    auto flush_mru_hits = [&]() {
+        if (mru_pso_hits_ > 0u && mru_pso_hash_ != 0u) {
+            std::lock_guard<std::mutex> lk(pso_cache_lock_);
+            pso_hits_[mru_pso_hash_] += mru_pso_hits_;
+            pso_hits_dirty_ = true;
+            mru_pso_hits_ = 0u;
+        }
+    };
     if (auto it = pipelines_.find(h); it != pipelines_.end()) {
+        flush_mru_hits();
         mru_pso_hash_ = h;
         mru_pso_pipe_ = it->second;
+        if (record) ++mru_pso_hits_;
         return it->second;
     }
     VkPipeline pipe = CompileGraphicsPipeline(k, vs, ps);
+    flush_mru_hits();
     if (pipe != VK_NULL_HANDLE) {
         std::lock_guard<std::mutex> lk(pso_cache_lock_);
         ++pipelines_created_;
@@ -5340,6 +5435,8 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkS
             if (pso_records_.size() < 8192u && pso_record_hashes_.insert(h).second) {
                 pso_records_.push_back(k);
             }
+            ++pso_hits_[h];
+            pso_hits_dirty_ = true;
         }
     }
     pipelines_[h] = pipe;
@@ -6896,7 +6993,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     for (uint32_t i = 0; i < a.buffer_count; i++) need += a.buffers[i].bytes + 16;
     need += VkDeviceSize(a.index_count) * 4 + 16;
     if (need < kUploadSize / 4 && CurrentFrame().used + need > kUploadSize) Submit(true, false);
-    DrawConstants c{};
+    const size_t dc_bytes = sh.fixed_transform ? sizeof(DrawConstants) : offsetof(DrawConstants, wv);
+    DrawConstants& c = scratch_dc_;
+    std::memset(&c, 0, dc_bytes);
     FillSurfaceConstants(s, size, c);
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
@@ -6939,13 +7038,15 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     Alloc dc{};
     {
         Frame& cur = CurrentFrame();
-        if (cur.has_last_dc && std::memcmp(&cur.last_dc, &c, sizeof(c)) == 0) {
+        if (cur.has_last_dc && cur.last_dc_bytes == dc_bytes &&
+            std::memcmp(&cur.last_dc, &c, dc_bytes) == 0) {
             dc = cur.last_dc_alloc;
             ++perf_dc_hits_;
         } else {
             dc = Constants(&c, sizeof(c));
             Frame& after = CurrentFrame();
-            after.last_dc = c;
+            std::memcpy(&after.last_dc, &c, dc_bytes);
+            after.last_dc_bytes = dc_bytes;
             after.last_dc_alloc = dc;
             after.has_last_dc = true;
         }
@@ -7498,12 +7599,15 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
 void VulkanBackend::Sync(uint32_t data, uint32_t) {
     auto it = targets_.find(TargetMapKey(data, false));
     if (it == targets_.end() || !it->second.drawn) return;
+    const auto t0 = std::chrono::steady_clock::now();
     Target& t = it->second;
     Image down;
     Image* src = CopySource(t, down);
     std::vector<uint8_t> px;
     bool ok = src && ReadBack(*src, t.gw, t.gh, px);
     Destroy(down);  // ReadBack waited for the GPU
+    const float rb_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    vk_perf::RecordReadBackMs(rb_ms);
     if (!ok) return;
     uint32_t pitch = GuestPitch(t.gw);
     uint8_t* guest = static_cast<uint8_t*>(kernel::HostPtr(data));
@@ -8445,11 +8549,22 @@ void VulkanBackend::SavePsoKeys(bool sync) {
     if (!dev_) return;
     if (!sync && pso_saving_.load(std::memory_order_relaxed)) return;
     std::vector<PsoKey> new_keys;
+    std::vector<std::pair<uint64_t, uint64_t>> hot_list;
     {
         std::lock_guard<std::mutex> lk(pso_cache_lock_);
-        if (pso_records_.empty() || pso_records_.size() <= pso_saved_count_) return;
-        new_keys.assign(pso_records_.begin() + std::ptrdiff_t(pso_saved_count_), pso_records_.end());
-        pso_saved_count_ = pso_records_.size();
+        const bool have_new_keys = !pso_records_.empty() && pso_records_.size() > pso_saved_count_;
+        if (!have_new_keys && !pso_hits_dirty_) return;
+        if (have_new_keys) {
+            new_keys.assign(pso_records_.begin() + std::ptrdiff_t(pso_saved_count_), pso_records_.end());
+            pso_saved_count_ = pso_records_.size();
+        }
+        if (pso_hits_dirty_ && !pso_hits_.empty()) {
+            hot_list.reserve(pso_hits_.size());
+            for (const auto& [h, cnt] : pso_hits_) {
+                if (cnt > 0u) hot_list.emplace_back(cnt, h);
+            }
+            pso_hits_dirty_ = false;
+        }
     }
     const PsoCacheMeta meta{
         kPsoCacheMagic,
@@ -8462,7 +8577,7 @@ void VulkanBackend::SavePsoKeys(bool sync) {
     };
 
     const std::filesystem::path pso_dir = PsoCacheDir();
-    auto write_fn = [pso_dir, meta, keys = std::move(new_keys)]() mutable {
+    auto write_fn = [pso_dir, meta, keys = std::move(new_keys), hot = std::move(hot_list)]() mutable {
         std::error_code ec;
         std::filesystem::create_directories(pso_dir, ec);
         const std::filesystem::path meta_path = pso_dir / "device.meta";
@@ -8481,6 +8596,29 @@ void VulkanBackend::SavePsoKeys(bool sync) {
                 if (f) {
                     f.write(reinterpret_cast<const char*>(&k), std::streamsize(sizeof(PsoKey)));
                     f.flush();
+                }
+            }
+            std::filesystem::rename(tmp, dst, ec);
+        }
+        if (!hot.empty()) {
+            std::sort(hot.begin(), hot.end(), [](const auto& a, const auto& b) {
+                if (a.first != b.first) return a.first > b.first;
+                return a.second < b.second;
+            });
+            const size_t limit = std::min<size_t>(hot.size(), 4096u);
+            const std::filesystem::path dst = pso_dir / "hot.list";
+            const std::filesystem::path tmp = pso_dir / "hot.list.tmp";
+            {
+                std::ofstream hf(tmp, std::ios::trunc);
+                if (hf) {
+                    char line[64];
+                    for (size_t i = 0; i < limit; ++i) {
+                        const int len = std::snprintf(line, sizeof(line), "%016llx %llu\n",
+                                                      (unsigned long long)hot[i].second,
+                                                      (unsigned long long)hot[i].first);
+                        if (len > 0) hf.write(line, len);
+                    }
+                    hf.flush();
                 }
             }
             std::filesystem::rename(tmp, dst, ec);
@@ -8537,6 +8675,9 @@ void VulkanBackend::Present(const Surface& front) {
 
     Frame& cur = CurrentFrame();
     FlushPendingPromotes();
+    if (cur.ts_pool && cur.ts_active && !cur.ts_tainted) {
+        vkCmdWriteTimestamp(cur.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, cur.ts_pool, 1);
+    }
     vkEndCommandBuffer(cur.cb);
     SubmitSceneCb(cur);
 
@@ -8729,12 +8870,14 @@ void VulkanBackend::Present(const Surface& front) {
              (unsigned long long)perf_hiz_fail_vp_, (unsigned long long)perf_hiz_fail_st_);
         vk_perf::LogIntervalSummary(presents_, present_mode_, vsync_);
     }
-    dynres::Frame();
+    dynres::Frame(last_gpu_scene_ms_);
     ApplySettings();
 }
 
 // the slot is not reused before the caller's wait: the title runs at most one present ahead
-void VulkanBackend::WaitGpuFrame(uint64_t n) { WaitValue(present_value_[n % (kFrames + 1)].load()); }
+void VulkanBackend::WaitGpuFrame(uint64_t n) {
+    WaitValue(present_value_[n % (kFrames + 1)].load(), vk_perf::WaitSource::WaitGpuFrame);
+}
 
 VulkanBackend* g_vulkan = nullptr;
 

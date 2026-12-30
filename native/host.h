@@ -109,7 +109,7 @@ void ShowModToast(const std::string& message);
 // the render resolution following the frame rate (dynamic_resolution.cpp)
 namespace dynres {
 uint32_t Percent();  // the render resolution in use, percent of the screen's: RENDER RESOLUTION's while it is off
-void Frame();        // vulkan thread, each present
+void Frame(float gpu_ms = -1.0f);        // vulkan thread, each present (optional hardware GPU scene time)
 }  // namespace dynres
 
 // controllers through SDL (input.cpp): the main thread hands over their plug events

@@ -55,6 +55,7 @@ uint32_t g_low_streak = 0;
 uint32_t g_ceiling = 0;  // a step up to this or past it brought the drop back
 uint32_t g_last_target_fps = 0;
 bool g_raised = false;   // the last change was up
+float g_ema_gpu_ms = -1.0f;
 
 uint32_t Floor(uint32_t p) { return p / kStep * kStep; }
 
@@ -95,7 +96,7 @@ uint32_t Percent() {
     return std::clamp(p ? p : base, lo, hi);
 }
 
-void Frame() {
+void Frame(float gpu_ms) {
     const game::Options& o = game::Opt();
     auto now = clock::now();
     auto since = now - g_last;
@@ -103,7 +104,11 @@ void Frame() {
     if (!o.dynamic_resolution) {
         g_percent = 0;
         g_last_target_fps = 0;
+        g_ema_gpu_ms = -1.0f;
         return;
+    }
+    if (gpu_ms >= 0.0f && gpu_ms <= 500.0f) {
+        g_ema_gpu_ms = (g_ema_gpu_ms < 0.0f) ? gpu_ms : (g_ema_gpu_ms * 0.85f + gpu_ms * 0.15f);
     }
     const uint32_t cur_target = TargetFps();
     if (g_last_target_fps != cur_target) {
@@ -134,19 +139,24 @@ void Frame() {
     float target = float(cur_target);
     const FpsBand band = BandForTarget(target);
     const auto [lo, hi] = Bounds(o);
-    if (fps < band.drop_fps) {
+    const float budget_ms = 1000.0f / std::max(target, 1.0f);
+    const bool have_gpu_ms = (g_ema_gpu_ms >= 0.0f);
+    const bool gpu_heavy = !have_gpu_ms || (g_ema_gpu_ms >= budget_ms * 0.70f);
+    const bool gpu_headroom = !have_gpu_ms || (g_ema_gpu_ms <= budget_ms * 0.85f);
+    if (fps < band.drop_fps && gpu_heavy) {
         if (p <= lo) {
             g_low_streak = 0;
             return;
         }
         const bool just_raised_drop = g_raised && (now - g_changed < kRaiseFailWindow);
-        const bool severe_drop = fps < band.severe_fps;
+        const bool severe_drop = fps < band.severe_fps || (have_gpu_ms && g_ema_gpu_ms > budget_ms * 1.15f);
         ++g_low_streak;
         if (!just_raised_drop && !severe_drop && g_low_streak < 2u) {
             return;
         }
         // the cost goes with the pixels, the square of the percent
-        uint32_t to = Floor(uint32_t(float(p) * std::sqrt(fps / band.scale_ref)));
+        const float ratio = have_gpu_ms ? (budget_ms * 0.90f / std::max(g_ema_gpu_ms, 0.1f)) : (fps / band.scale_ref);
+        uint32_t to = Floor(uint32_t(float(p) * std::sqrt(std::clamp(ratio, 0.25f, 1.0f))));
         to = std::clamp(std::min(to, p - kStep), lo, hi);
         // a step up that the drop followed within kRaiseFailWindow: lock out that tier
         if (just_raised_drop) {
@@ -157,7 +167,7 @@ void Frame() {
         return;
     }
     g_low_streak = 0;
-    if (fps < band.raise_fps || p >= hi) return;
+    if (fps < band.raise_fps || !gpu_headroom || p >= hi) return;
     if (now - g_changed < std::chrono::seconds(std::max(o.dynamic_hold, 4u))) return;
     uint32_t to = std::min(p + kStep, hi);
     if (now < g_ceiling_until && to >= g_ceiling) return;

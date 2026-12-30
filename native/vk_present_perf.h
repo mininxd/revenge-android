@@ -44,12 +44,21 @@ VkDeviceSize PromoteBudgetBytes(float last_raw_frame_ms, bool in_city_map);
 
 const char* PresentModeLabel(VkPresentModeKHR mode);
 
+enum class WaitSource : uint8_t {
+    ResetFrame = 0,
+    SubmitWait = 1,
+    WaitGpuFrame = 2,
+    Other = 3,
+};
+
 void RecordMidSubmit();
-void RecordWaitValueBlocked();
+void RecordWaitValue(float ms, WaitSource source = WaitSource::Other);
 void RecordPoolReset();
 void RecordPromote(uint64_t bytes);
 void RecordPostFxPass();
 void RecordGpuWaitMs(float ms);
+void RecordGpuTimeMs(float ms);
+void RecordReadBackMs(float ms);
 
 // Logs interval telemetry summary alongside vkPerf and resets interval accumulators.
 void LogIntervalSummary(uint64_t frame, VkPresentModeKHR active_mode, bool vsync);

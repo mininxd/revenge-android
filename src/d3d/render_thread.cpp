@@ -176,21 +176,23 @@ public:
             c.data = Put(indices, size_t(count) * 2);
         }
         cur_->cmds.push_back(c);
-        for (uint32_t tex : s.textures) {
-            if (tex) Use(tex);
+        for (size_t i = 0; i < 4; ++i) {
+            if (last_tex_data_[i]) UseData(last_tex_data_[i]);
+            if (last_pal_data_[i]) UseData(last_pal_data_[i]);
         }
-        for (uint32_t pal : s.palettes) {
-            if (pal) Use(pal);
-        }
-        for (const auto& st : s.streams) {
-            if (!st.vb || st.vb == g_up_header) continue;
-            Use(st.vb);
+        uint16_t mask = last_active_streams_;
+        while (mask) {
+            const uint32_t i = uint32_t(__builtin_ctz(mask));
+            mask &= uint16_t(mask - 1u);
+            const uint32_t vb = s.streams[i].vb;
+            if (!vb || vb == g_up_header) continue;
+            UseData(last_vb_data_[i]);
             // The pool tests Lock with IsFencePending before recycling or swapping
             // a header. By the time the stream is unbound we may be in a later batch.
-            kernel::W32(st.vb + 8, uint32_t(cur_->id));
+            kernel::W32(vb + 8, uint32_t(cur_->id));
         }
-        Use(s.rt.header);
-        Use(s.zs.header);
+        if (last_rt_data_) UseData(last_rt_data_);
+        if (last_zs_data_) UseData(last_zs_data_);
         Written(s.rt);
         if (cur_->cmds.size() >= kBatchCommands) Submit();
         if (perf) g_perf_capture_ns += Ns(t);
@@ -355,23 +357,48 @@ private:
         return at;
     }
 
+    struct HeaderInfo {
+        uint32_t at = 0;
+        uint32_t data_va = 0;
+    };
+
     // A header as it is now. The console's push buffer takes a texture's format and address, and a surface's or vertex
     // buffer's address, when they are set; the title points the same header elsewhere before the GPU gets there.
-    uint32_t Header(uint32_t header) {
-        if (!header || !ring_) return header;
+    HeaderInfo ReadHeader(uint32_t header) {
+        if (!header) return {};
+        if (!ring_) return {header, ResourceData(header)};
         // vertex buffer, index buffer and palette headers are 12 bytes: reading 20 can run off the end of the heap
-        const uint32_t type = kernel::R32(header) & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
-        uint8_t now[kHeaderBytes] = {};
-        std::memcpy(now, kernel::HostPtr(header), type < 0x20000 || type == 0x30000 ? 12 : kHeaderBytes);
+        const uint32_t w0 = kernel::R32(header);
+        const uint32_t type = w0 & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
+        const uint32_t wc = (type < 0x20000 || type == 0x30000) ? 3u : 5u;
+        const uint32_t w1 = kernel::R32(header + 4u);
+        const uint32_t w2 = kernel::R32(header + 8u);
+        const uint32_t w3 = (wc == 5u) ? kernel::R32(header + 12u) : 0u;
+        const uint32_t w4 = (wc == 5u) ? kernel::R32(header + 16u) : 0u;
+        const bool is_surface = (type == 0x50000);
         Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 63];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
-        if (c.made && !std::memcmp(c.bytes, now, kHeaderBytes) && ring_pos_ - c.made < kHeaderRing / 2) return c.at;
-        c.at = Scratch(now, kHeaderBytes);
-        c.made = ring_pos_;
-        std::memcpy(c.bytes, now, kHeaderBytes);
-        return c.at;
+        const bool same = c.made && c.word_count == wc && c.words[0] == w0 && c.words[1] == w1 &&
+                          c.words[2] == w2 && c.words[3] == w3 && c.words[4] == w4 &&
+                          ring_pos_ - c.made < kHeaderRing / 2;
+        if (!same) {
+            c.word_count = wc;
+            c.words[0] = w0;
+            c.words[1] = w1;
+            c.words[2] = w2;
+            c.words[3] = w3;
+            c.words[4] = w4;
+            c.at = Scratch(c.words, kHeaderBytes);
+            c.made = ring_pos_;
+            if (!is_surface) c.data_va = mem::VirtualFromPhysical(w1);
+        }
+        // Surfaces may carry a parent whose data pointer rotates across Swap().
+        const uint32_t data_va = is_surface ? ResourceData(header) : c.data_va;
+        return {c.at, data_va};
     }
+
+    uint32_t Header(uint32_t header) { return ReadHeader(header).at; }
 
     // a field of the render thread's State, when it differs from what was sent
     void Delta(const void* field, const void* value, size_t n) {
@@ -437,9 +464,10 @@ private:
         bool tex_changed = false;
         std::array<uint32_t, 4> textures;
         for (size_t i = 0; i < 4; i++) {
-            const uint32_t h = s.textures[i] ? Header(s.textures[i]) : 0u;
-            textures[i] = h;
-            if (h != sent_.textures[i]) tex_changed = true;
+            const HeaderInfo hi = s.textures[i] ? ReadHeader(s.textures[i]) : HeaderInfo{};
+            textures[i] = hi.at;
+            last_tex_data_[i] = hi.data_va;
+            if (hi.at != sent_.textures[i]) tex_changed = true;
         }
         if (tex_changed) {
             Delta(&sent_.textures, &textures, sizeof(textures));
@@ -452,9 +480,10 @@ private:
         bool pal_changed = false;
         std::array<uint32_t, 4> palettes;
         for (size_t i = 0; i < 4; i++) {
-            const uint32_t h = s.palettes[i] ? Header(s.palettes[i]) : 0u;
-            palettes[i] = h;
-            if (h != sent_.palettes[i]) pal_changed = true;
+            const HeaderInfo hi = s.palettes[i] ? ReadHeader(s.palettes[i]) : HeaderInfo{};
+            palettes[i] = hi.at;
+            last_pal_data_[i] = hi.data_va;
+            if (hi.at != sent_.palettes[i]) pal_changed = true;
         }
         if (pal_changed) {
             Delta(&sent_.palettes, &palettes, sizeof(palettes));
@@ -465,27 +494,43 @@ private:
         }
 
         bool streams_changed = false;
-        auto streams = s.streams;
-        for (size_t i = 0; i < streams.size(); i++) {
+        uint16_t active_streams = 0u;
+        std::array<uint32_t, 16> stream_ats{};
+        for (size_t i = 0; i < s.streams.size(); i++) {
+            const auto& st = s.streams[i];
             const auto& prev = sent_.streams[i];
-            if (streams[i].vb == 0u && prev.vb == 0u && streams[i].stride == prev.stride) {
+            if (st.vb == 0u) {
+                last_vb_data_[i] = 0u;
+                if (prev.vb != 0u || st.stride != prev.stride) streams_changed = true;
                 continue;
             }
-            if (streams[i].vb) streams[i].vb = Header(streams[i].vb);
-            if (streams[i].vb != prev.vb || streams[i].stride != prev.stride) {
+            const HeaderInfo hi = ReadHeader(st.vb);
+            stream_ats[i] = hi.at;
+            last_vb_data_[i] = hi.data_va;
+            active_streams |= uint16_t(1u << i);
+            if (hi.at != prev.vb || st.stride != prev.stride) {
                 streams_changed = true;
             }
         }
+        last_active_streams_ = active_streams;
         if (streams_changed) {
+            auto streams = s.streams;
+            for (size_t i = 0; i < streams.size(); i++) streams[i].vb = stream_ats[i];
             Delta(&sent_.streams, &streams, sizeof(streams));
             if (audit) game::objlog::BumpRenderStat(game::objlog::RenderStat::RtVbDelta);
-        } else if (audit && std::memcmp(&sent_.streams, &streams, sizeof(streams)) != 0) {
-            game::objlog::BumpRenderStat(game::objlog::RenderStat::RtSkipDiffErr);
-            game::objlog::LogRenderAudit(true, "VB_SKIP_ERR", 3u, "sent streams mismatch");
+        } else if (audit) {
+            auto streams = s.streams;
+            for (size_t i = 0; i < streams.size(); i++) streams[i].vb = stream_ats[i];
+            if (std::memcmp(&sent_.streams, &streams, sizeof(streams)) != 0) {
+                game::objlog::BumpRenderStat(game::objlog::RenderStat::RtSkipDiffErr);
+                game::objlog::LogRenderAudit(true, "VB_SKIP_ERR", 3u, "sent streams mismatch");
+            }
         }
 
         Surface rt = s.rt;
-        rt.header = rt.header ? Header(rt.header) : 0u;
+        const HeaderInfo rt_hi = rt.header ? ReadHeader(rt.header) : HeaderInfo{};
+        rt.header = rt_hi.at;
+        last_rt_data_ = rt_hi.data_va;
         if (rt.header != sent_.rt.header || rt.data != sent_.rt.data ||
             rt.format != sent_.rt.format || rt.size != sent_.rt.size) {
             Delta(&sent_.rt, &rt, sizeof(rt));
@@ -495,7 +540,9 @@ private:
             game::objlog::LogRenderAudit(true, "RT_SKIP_ERR", 4u, "sent rt mismatch");
         }
         Surface zs = s.zs;
-        zs.header = zs.header ? Header(zs.header) : 0u;
+        const HeaderInfo zs_hi = zs.header ? ReadHeader(zs.header) : HeaderInfo{};
+        zs.header = zs_hi.at;
+        last_zs_data_ = zs_hi.data_va;
         if (zs.header != sent_.zs.header || zs.data != sent_.zs.data ||
             zs.format != sent_.zs.format || zs.size != sent_.zs.size) {
             Delta(&sent_.zs, &zs, sizeof(zs));
@@ -521,12 +568,14 @@ private:
     }
 
     // Keep the last batch using each allocation, even when headers are swapped.
-    void Use(uint32_t header) {
-        if (!header) return;
-        const uint32_t data = ResourceData(header);
+    void UseData(uint32_t data) {
+        if (!data) return;
         Recent<uint64_t>& r = recent_uses_[((data >> 6) ^ (data >> 12)) & 63];
         if (r.key != data || !r.value) r = {data, &last_use_[data]};
         *r.value = cur_->id;
+    }
+    void Use(uint32_t header) {
+        if (header) UseData(ResourceData(header));
     }
     void Written(const Surface& s) {
         if (!s.header) return;
@@ -638,7 +687,9 @@ private:
     struct HeaderCopy {
         uint32_t at = 0;
         uint64_t made = 0;  // ring_pos_ after it was written
-        uint8_t bytes[kHeaderBytes];
+        uint32_t word_count = 0;
+        uint32_t words[5] = {};
+        uint32_t data_va = 0;
     };
     std::unordered_map<uint32_t, HeaderCopy> headers_;
     // the last few lookups, in front of the maps (their elements stay put)
@@ -649,6 +700,12 @@ private:
     };
     std::array<Recent<HeaderCopy>, 64> recent_headers_{};
     std::array<Recent<uint64_t>, 64> recent_uses_{};
+    std::array<uint32_t, 4> last_tex_data_{};
+    std::array<uint32_t, 4> last_pal_data_{};
+    std::array<uint32_t, 16> last_vb_data_{};
+    uint32_t last_rt_data_ = 0;
+    uint32_t last_zs_data_ = 0;
+    uint16_t last_active_streams_ = 0;
     uint32_t ring_ = 0;
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
