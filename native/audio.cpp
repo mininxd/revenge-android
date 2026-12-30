@@ -398,14 +398,17 @@ RunResult RunOpenSL(uint32_t out_channels, bool& healthy_audio) {
         if (engine_obj) (*engine_obj)->Destroy(engine_obj);
     };
 
-    if (slCreateEngine(&engine_obj, 0, nullptr, 0, nullptr, nullptr) != SL_RESULT_SUCCESS ||
-        (*engine_obj)->Realize(engine_obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
-        (*engine_obj)->GetInterface(engine_obj, SL_IID_ENGINE, &engine) != SL_RESULT_SUCCESS) {
+    SLresult sl_rc = slCreateEngine(&engine_obj, 0, nullptr, 0, nullptr, nullptr);
+    if (sl_rc != SL_RESULT_SUCCESS ||
+        (sl_rc = (*engine_obj)->Realize(engine_obj, SL_BOOLEAN_FALSE)) != SL_RESULT_SUCCESS ||
+        (sl_rc = (*engine_obj)->GetInterface(engine_obj, SL_IID_ENGINE, &engine)) != SL_RESULT_SUCCESS) {
+        LOGW("audio(OpenSLES): engine init failed (SLresult=%u, ch=%u)", unsigned(sl_rc), out_channels);
         cleanup();
         return RunResult::OpenFailed;
     }
-    if ((*engine)->CreateOutputMix(engine, &mix_obj, 0, nullptr, nullptr) != SL_RESULT_SUCCESS ||
-        (*mix_obj)->Realize(mix_obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) {
+    if ((sl_rc = (*engine)->CreateOutputMix(engine, &mix_obj, 0, nullptr, nullptr)) != SL_RESULT_SUCCESS ||
+        (sl_rc = (*mix_obj)->Realize(mix_obj, SL_BOOLEAN_FALSE)) != SL_RESULT_SUCCESS) {
+        LOGW("audio(OpenSLES): output mix failed (SLresult=%u, ch=%u)", unsigned(sl_rc), out_channels);
         cleanup();
         return RunResult::OpenFailed;
     }
@@ -431,7 +434,8 @@ RunResult RunOpenSL(uint32_t out_channels, bool& healthy_audio) {
 
     const SLInterfaceID ids[2] = {SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION};
     const SLboolean req[2] = {SL_BOOLEAN_TRUE, SL_BOOLEAN_FALSE};
-    if ((*engine)->CreateAudioPlayer(engine, &player_obj, &src, &sink, 2, ids, req) != SL_RESULT_SUCCESS) {
+    if ((sl_rc = (*engine)->CreateAudioPlayer(engine, &player_obj, &src, &sink, 2, ids, req)) != SL_RESULT_SUCCESS) {
+        LOGW("audio(OpenSLES): CreateAudioPlayer failed (SLresult=%u, ch=%u)", unsigned(sl_rc), out_channels);
         cleanup();
         return RunResult::OpenFailed;
     }
@@ -449,9 +453,10 @@ RunResult RunOpenSL(uint32_t out_channels, bool& healthy_audio) {
 #endif
     }
 
-    if ((*player_obj)->Realize(player_obj, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS ||
-        (*player_obj)->GetInterface(player_obj, SL_IID_PLAY, &play) != SL_RESULT_SUCCESS ||
-        (*player_obj)->GetInterface(player_obj, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &bq) != SL_RESULT_SUCCESS) {
+    if ((sl_rc = (*player_obj)->Realize(player_obj, SL_BOOLEAN_FALSE)) != SL_RESULT_SUCCESS ||
+        (sl_rc = (*player_obj)->GetInterface(player_obj, SL_IID_PLAY, &play)) != SL_RESULT_SUCCESS ||
+        (sl_rc = (*player_obj)->GetInterface(player_obj, SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &bq)) != SL_RESULT_SUCCESS) {
+        LOGW("audio(OpenSLES): player realize/iface failed (SLresult=%u, ch=%u)", unsigned(sl_rc), out_channels);
         cleanup();
         return RunResult::OpenFailed;
     }

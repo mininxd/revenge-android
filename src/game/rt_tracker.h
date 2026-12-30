@@ -4,9 +4,9 @@
 
 namespace game::rt_tracker {
 
-inline void RecordTargetData(uint32_t) {}
-inline void RecordActiveTargets(const gpu::State&) {}
-inline bool IsKnownRenderTarget(uint32_t) { return false; }
-inline uint32_t TrackedTargetCount() { return 0; }
+void RecordTargetData(uint32_t data_va);
+void RecordActiveTargets(const gpu::State& s);
+bool IsKnownRenderTarget(uint32_t data_va);
+uint32_t TrackedTargetCount();
 
 }  // namespace game::rt_tracker

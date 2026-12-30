@@ -10,7 +10,7 @@ inline void SetDrawHint(const char*, uint32_t) {}
 inline void ClearDrawHint() {}
 inline void LogModelLoad(const char*, const char*, uint32_t, uint32_t) {}
 inline void LogResourcePageIn(const char*, uint32_t, uint32_t, uint32_t) {}
-inline void LogDrawState(const gpu::State&) {}
+void LogDrawState(const gpu::State& s);
 void OnSwapSummary();
 
 enum class RenderStat : uint32_t {

@@ -337,6 +337,9 @@ uint32_t TotalSize(const TextureDesc& d) { return d.cube ? FaceSize(d) * 6 : Lev
 void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint8_t* guest, const uint32_t* palette,
                  std::vector<uint8_t>& out, uint32_t& row_pitch) {
     const FormatInfo& f = Format(d.format);
+    if (f.host == Host::None) {
+        LOG_FIRST(16, "tex: unsupported Xbox format 0x%X (%ux%u linear=%d)", d.format, d.width, d.height, int(d.linear));
+    }
     uint32_t w = d.linear ? d.width : std::max(d.width >> level, 1u);
     uint32_t h = d.linear ? d.height : std::max(d.height >> level, 1u);
     uint32_t z = d.linear ? 1 : std::max(d.depth >> level, 1u);
@@ -367,9 +370,13 @@ void DecodeLevel(const TextureDesc& d, uint32_t level, uint32_t face, const uint
     if (d.format == 0x24 || d.format == 0x25) {
         // packed 4:2:2, two pixels share chroma
         bool yuy2 = d.format == 0x24;
+        const uint32_t pitch = d.pitch ? d.pitch : (w * 2u);
+        if (!d.pitch) {
+            LOG_FIRST(8, "tex: %s %ux%u had pitch=0, falling back to %u", yuy2 ? "YUY2" : "UYVY", w, h, pitch);
+        }
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x + 1 < w + 1; x += 2) {
-                const uint8_t* p = src + y * d.pitch + x * 2;
+                const uint8_t* p = src + y * pitch + x * 2;
                 int y0 = yuy2 ? p[0] : p[1], u = yuy2 ? p[1] : p[0], y1 = yuy2 ? p[2] : p[3], v = yuy2 ? p[3] : p[2];
                 for (int k = 0; k < 2 && x + uint32_t(k) < w; k++) {
                     int c = (k ? y1 : y0) - 16, dd = u - 128, e = v - 128;  // BT.601 studio range

@@ -451,6 +451,7 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     }
     g_state.rt = SurfaceOf(g_buffers[1]);
     g_state.zs = SurfaceOf(g_depth);
+    game::aspect_fix::OnSwap();
     UpdateViewportConstants();
     ApplyDefaultStates(ctx);
     if (a[5]) W32(a[5], kDevice);
@@ -726,6 +727,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
     surface_sync::BeginWorkFrame();
     game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dSwapNoLock);
     game::objlog::OnSwapSummary();
+    game::aspect_fix::OnSwap();
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     RotateBuffers();
     g_state.rt = SurfaceOf(Dev(kDevRenderTarget));
@@ -1085,6 +1087,7 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
             }
         } else {
             LOG_FIRST(8, "d3d: SetVertexShader with unknown handle %08X", h);
+            game::objlog::LogRenderAudit(true, "UNKNOWN_VS", h, "handle=0x%08X", h);
         }
 #if HAS_D3D_FvfShader
         SetDev(XDK_CDevice_VertexShader, (h & ~1u) ? (h & ~1u) : SYM(D3D_FvfShader));
@@ -1186,6 +1189,7 @@ HLE_STDCALL(D3DDevice_SetPixelShader, 1) {
         g_state.ps = ps;
     } else {
         LOG_FIRST(8, "d3d: SetPixelShader with unknown handle %08X", a[0]);
+        game::objlog::LogRenderAudit(true, "UNKNOWN_PS", a[0], "handle=0x%08X", a[0]);
         return 0;
     }
     // the definition loads the combiner state like the XDK pushes it
@@ -1221,7 +1225,8 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
         std::memcpy(g_state.psc[reg + i].data(), HostPtr(src + i * 16), 16);
     }
     gpu::ApplyPixelConstants(g_state, reg, n);
-    gpu::MarkStateDirty(gpu::kDirtySimple);
+    // render_thread.cpp packs vsc[], psc[], and viewport under kDirtyVsc!
+    gpu::MarkStateDirty(gpu::kDirtySimple | gpu::kDirtyVsc);
     return 0;
 }
 
@@ -1548,6 +1553,8 @@ static void DrawPushedPrimitive(uint32_t prim, const std::vector<uint32_t>& vert
         DrawUp(prim, bytes / stride, vertices.data(), stride);
     } else {
         LOG_FIRST(8, "d3d: EndPush primitive %u dropped, %u bytes of vertices of %u", prim, bytes, stride);
+        game::objlog::LogRenderAudit(false, "PUSH_DRAW_DROP", (uint64_t(prim) << 32) | stride,
+                                     "prim=%u bytes=%u stride=%u vs=0x%X", prim, bytes, stride, g_state.vs_handle);
     }
 }
 
@@ -1562,7 +1569,10 @@ void Walk(uint32_t end) {
         uint32_t method = head & 0x1FFC;
         uint32_t n = (head >> 18) & 0x7FF;
         p += 4;
-        if ((head & 0xA0030003) || n * 4 > end - p) break;  // anything but a method header
+        if ((head & 0xA0030003) || n * 4 > end - p) {
+            game::objlog::LogRenderAudit(false, "WALK_STOP", head, "head=0x%08X n=%u rem=%u", head, n, end - p);
+            break;  // anything but a method header
+        }
         for (uint32_t i = 0; i < n; i++, p += 4) {
             uint32_t m = head & 0x40000000 ? method : method + i * 4;
             uint32_t v = R32(p);
@@ -1630,6 +1640,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
         p += 4;
         if ((head & 0xA0030003) || n * 4 > end - p) {  // anything but a method header
             LOG_FIRST(8, "d3d: EndPush stops at command %08X, %u bytes before the end", head, end - p);
+            game::objlog::LogRenderAudit(false, "ENDPUSH_STOP", head, "head=0x%08X n=%u rem=%u", head, n, end - p);
             break;
         }
         for (uint32_t i = 0; i < n; i++, p += 4) {

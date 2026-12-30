@@ -6697,7 +6697,12 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         stages.city_mips = game::city_detail::MipSteps(city_mode, bounds.nearest_w,
             std::max(bounds.max_nx - bounds.min_nx, bounds.max_ny - bounds.min_ny));
     }
-    if (!BindStageTextures(s, stages) || (!draw_rt_ && !draw_ds_)) return;
+    if (!BindStageTextures(s, stages) || (!draw_rt_ && !draw_ds_)) {
+        game::objlog::LogRenderAudit(false, "VK_DROP_BIND", (uint64_t(s.vs_handle) << 32) | (s.ps ? s.ps->handle : 0u),
+                                     "BindStageTextures/target failed vs=0x%X ps=0x%X rt=%d ds=%d",
+                                     s.vs_handle, s.ps ? s.ps->handle : 0u, draw_rt_ ? 1 : 0, draw_ds_ ? 1 : 0);
+        return;
+    }
     if (!game::Opt().bloom && GlowComposite(s, stages)) return;
     if (game::Opt().volumetric > 0u && !scene_postfx_done_ && scene_rt_ &&
         rt == scene_rt_ && scene_3d_draws_ >= 8u) {
@@ -6743,7 +6748,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     sh.pkey = Hash(&pk, sizeof(pk));
     const bool alphatest = (s.simple[kMAlphaTestEnable >> 2] != 0u);
     EnsurePixelShader(pk, sh, signed_src, alphatest);
-    if (!sh.vs || !sh.ps) return;
+    if (!sh.vs || !sh.ps) {
+        game::objlog::LogRenderAudit(true, "VK_DROP_SHADER", (uint64_t(sh.vkey) ^ sh.pkey),
+                                     "missing shader vs=%d ps=%d vs_h=0x%X ps_h=0x%X prog=%d modes=0x%X",
+                                     sh.vs ? 1 : 0, sh.ps ? 1 : 0, s.vs_handle, s.ps ? s.ps->handle : 0u,
+                                     pk.programmable ? 1 : 0, s.rs[kRsPsTextureModes]);
+        return;
+    }
+    game::objlog::LogDrawState(s);
 
     const bool batch_fill_ok = (s.rs[kRsFillMode] == 0u || s.rs[kRsFillMode] == 0x1B02u);
     const bool batch_4strip = (a.topology == Topology::Triangles) && !a.index_count && (a.buffer_count == 1u) &&
@@ -6767,7 +6779,12 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     BuildPipelineKey(s, a, sh, k);
     if (batch_4strip) k.topo = uint32_t(Topology::Triangles);
     VkPipeline pipe = EnsurePipeline(k, sh.vs, sh.ps);
-    if (!pipe) return;
+    if (!pipe) {
+        game::objlog::LogRenderAudit(true, "VK_DROP_PIPE", (uint64_t(sh.vkey) ^ sh.pkey),
+                                     "EnsurePipeline returned null vs_h=0x%X ps_h=0x%X topo=%u rtFmt=%u",
+                                     s.vs_handle, s.ps ? s.ps->handle : 0u, k.topo, k.rtfmt);
+        return;
+    }
     if (in_city_map) {
         const uint32_t emit = batch_4strip ? 6u : (a.index_count ? a.index_count : a.draw_count);
         if (a.pretransformed) {
