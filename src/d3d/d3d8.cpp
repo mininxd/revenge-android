@@ -814,7 +814,7 @@ HLE_STDCALL(D3DDevice_Clear, 6) {
         const float zf = ArgF(a, 4);
         std::memcpy(&zbits, &zf, 4);
         const uint64_t ck = (uint64_t(rw) << 48) ^ (uint64_t(rh) << 32) ^ (uint64_t(a[2]) << 16) ^ uint64_t(a[3]) ^ zbits;
-        if (s_clr_seen.size() < 24 && s_clr_seen.insert(ck).second) {
+        if (s_clr_seen.size() < 64 && s_clr_seen.insert(ck).second) {
             LOGI("diag: Clear rt=%ux%u count=%u flags=0x%X color=0x%08X z=%.4f s=%u vp=%u,%u,%ux%u",
                  rw, rh, a[0], a[2], a[3], zf, a[5],
                  g_state.viewport.x, g_state.viewport.y, g_state.viewport.w, g_state.viewport.h);

@@ -6943,6 +6943,171 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                      stages.valid[1] ? stages.desc[1].data : 0u, stages.rt[1] ? 1 : 0);
             }
         }
+        // Bounded FMV & 64x32 sky RT diagnostics (app_logs.txt only; zero effect on rendering).
+        auto read_attr_f = [&](int reg, uint32_t v, float out[4]) -> int {
+            out[0] = out[1] = out[2] = out[3] = 0.0f;
+            if (!(a.regs & (1u << reg))) return 0;
+            const VertexElement& e = a.elements[size_t(reg)];
+            int n = 0;
+            switch (e.format) {
+                case DXGI_FORMAT_R32G32_FLOAT: n = 2; break;
+                case DXGI_FORMAT_R32G32B32_FLOAT: n = 3; break;
+                case DXGI_FORMAT_R32G32B32A32_FLOAT: n = 4; break;
+                default: return 0;
+            }
+            if (e.buffer >= a.buffer_count) return 0;
+            const VertexBuffer& vb = a.buffers[e.buffer];
+            if (!vb.src || !vb.stride || size_t(e.offset) + size_t(n) * 4u > vb.stride) return 0;
+            if (uint64_t(v) * vb.stride + e.offset + size_t(n) * 4u > vb.bytes) return 0;
+            std::memcpy(out, vb.src + size_t(v) * vb.stride + e.offset, size_t(n) * 4u);
+            return n;
+        };
+        auto read_idx = [&](uint32_t i) -> uint32_t {
+            if (!a.index_count || !a.index_src) return i;
+            if (a.index16) {
+                uint16_t raw = 0;
+                std::memcpy(&raw, static_cast<const uint8_t*>(a.index_src) + size_t(i) * 2u, 2u);
+                return std::min<uint32_t>(uint32_t(raw) + uint32_t(std::max<int32_t>(int32_t(a.base_vertex), 0)),
+                                          a.vertex_count ? a.vertex_count - 1u : 0u);
+            }
+            uint32_t raw = 0;
+            std::memcpy(&raw, static_cast<const uint8_t*>(a.index_src) + size_t(i) * 4u, 4u);
+            return std::min<uint32_t>(raw + uint32_t(std::max<int32_t>(int32_t(a.base_vertex), 0)),
+                                      a.vertex_count ? a.vertex_count - 1u : 0u);
+        };
+        const bool is_fmv_draw = stages.valid[0] && !stages.rt[0] &&
+                                 ((stages.desc[0].format == 0x12u && stages.desc[0].width >= 320u) ||
+                                  (s.vs_handle == 0xB01018D1u && stages.desc[0].width >= 512u));
+        if (is_fmv_draw) {
+            static std::unordered_set<uint64_t> s_fmv_seen;
+            static std::unordered_set<uint64_t> s_fmv_px_seen;
+            const auto& d0 = stages.desc[0];
+            uint32_t c191_bits = 0u;
+            std::memcpy(&c191_bits, s.vsc[191].data(), 4u);
+            const uint64_t fk = Hash(&sh.vh, 8, sh.ph ^ (uint64_t(d0.data) << 1) ^ (uint64_t(a.vertex_count) << 17) ^
+                                     (uint64_t(s.viewport.w) << 25) ^ (uint64_t(s.viewport.h) << 37) ^
+                                     (uint64_t(sc_x1 - sc_x0) << 49) ^ uint64_t(c191_bits));
+            if (s_fmv_seen.size() < 24u && s_fmv_seen.insert(fk).second) {
+                float pmin[2] = {1e30f, 1e30f}, pmax[2] = {-1e30f, -1e30f};
+                float umin[2] = {1e30f, 1e30f}, umax[2] = {-1e30f, -1e30f};
+                float fv[4]{}, fu[4]{};
+                float p0[4]{}, p3[4]{}, u0[4]{}, u3[4]{};
+                const uint32_t nstep = std::min<uint32_t>(a.vertex_count, 64u);
+                int pn = 0, un = 0;
+                for (uint32_t vi = 0; vi < nstep; ++vi) {
+                    pn = read_attr_f(0, vi, fv);
+                    if (pn >= 2) {
+                        pmin[0] = std::min(pmin[0], fv[0]); pmax[0] = std::max(pmax[0], fv[0]);
+                        pmin[1] = std::min(pmin[1], fv[1]); pmax[1] = std::max(pmax[1], fv[1]);
+                        if (vi == 0) std::memcpy(p0, fv, sizeof(p0));
+                        if (vi + 1 == nstep || vi == 3) std::memcpy(p3, fv, sizeof(p3));
+                    }
+                    un = read_attr_f(1, vi, fu);
+                    if (un >= 2) {
+                        umin[0] = std::min(umin[0], fu[0]); umax[0] = std::max(umax[0], fu[0]);
+                        umin[1] = std::min(umin[1], fu[1]); umax[1] = std::max(umax[1], fu[1]);
+                        if (vi == 0) std::memcpy(u0, fu, sizeof(u0));
+                        if (vi + 1 == nstep || vi == 3) std::memcpy(u3, fu, sizeof(u3));
+                    }
+                }
+                const uint32_t raw_fmt = (s.textures[0] && game::safe_mem::CanAccess(s.textures[0], 20u))
+                                             ? kernel::R32(s.textures[0] + 12u) : 0u;
+                const uint32_t raw_sz = (s.textures[0] && game::safe_mem::CanAccess(s.textures[0], 20u))
+                                            ? kernel::R32(s.textures[0] + 16u) : 0u;
+                LOGI("diag: fmv f=%llu rt=%ux%u(gw=%u,gh=%u,ui=%d) surf=%ux%u scale=%.3f asp=%.4f "
+                     "vp=%u,%u,%ux%u scN=%u sc=%d,%d..%d,%d pre=%d strip=%d topo=%u idx=%u vcnt=%u dcnt=%u "
+                     "vs=%X ps=%X(ph=%016llx) regs=0x%X f0=%u f1=%u "
+                     "c190=(%.4f,%.4f,%.2f,%.2f) c191=(%.2f,%.2f,%.2f,%.2f) "
+                     "p=[%.1f,%.1f..%.1f,%.1f] p0=(%.1f,%.1f,%.1f) p3=(%.1f,%.1f,%.1f) "
+                     "uv=[%.2f,%.2f..%.2f,%.2f] u0=(%.2f,%.2f) u3=(%.2f,%.2f) "
+                     "t0=(f=%X,%ux%u,pitch=%u,lin=%d,d=%08X,rfmt=%08X,rsz=%08X)",
+                     (unsigned long long)presents_, draw_rt_ ? draw_rt_->w : 0u, draw_rt_ ? draw_rt_->h : 0u,
+                     draw_rt_ ? draw_rt_->gw : 0u, draw_rt_ ? draw_rt_->gh : 0u, native_ui_owner_ ? 1 : 0,
+                     size.w, size.h, scale_, game::Aspect(),
+                     s.viewport.x, s.viewport.y, s.viewport.w, s.viewport.h,
+                     s.scissor_count, sc_x0, sc_y0, sc_x1, sc_y1,
+                     a.pretransformed ? 1 : 0, a.strip ? 1 : 0, uint32_t(a.topology), a.index_count,
+                     a.vertex_count, a.draw_count,
+                     s.vs_handle, s.ps ? s.ps->handle : 0u, (unsigned long long)sh.ph, a.regs,
+                     uint32_t(a.elements[0].format), uint32_t(a.elements[1].format),
+                     s.vsc[190][0], s.vsc[190][1], s.vsc[190][2], s.vsc[190][3],
+                     s.vsc[191][0], s.vsc[191][1], s.vsc[191][2], s.vsc[191][3],
+                     pmin[0], pmin[1], pmax[0], pmax[1], p0[0], p0[1], p0[2], p3[0], p3[1], p3[2],
+                     umin[0], umin[1], umax[0], umax[1], u0[0], u0[1], u3[0], u3[1],
+                     d0.format, d0.width, d0.height, d0.pitch, d0.linear ? 1 : 0, d0.data, raw_fmt, raw_sz);
+            }
+            const uint64_t pk_scan = (uint64_t(d0.data) << 8) ^ (presents_ / 60u);
+            if (d0.linear && d0.format == 0x12u && d0.width && d0.height && d0.pitch >= d0.width * 4u &&
+                s_fmv_px_seen.size() < 8u && s_fmv_px_seen.insert(pk_scan).second) {
+                const uint64_t total_b = uint64_t(d0.pitch) * d0.height;
+                if (total_b <= 16ull * 1024ull * 1024ull && game::safe_mem::CanAccess(d0.data, uint32_t(total_b))) {
+                    const uint8_t* raw = static_cast<const uint8_t*>(kernel::HostPtr(d0.data));
+                    uint32_t bx0 = d0.width, by0 = d0.height, bx1 = 0, by1 = 0, nz = 0;
+                    for (uint32_t y = 0; y < d0.height; y += 2u) {
+                        const uint32_t* row = reinterpret_cast<const uint32_t*>(raw + size_t(y) * d0.pitch);
+                        for (uint32_t x = 0; x < d0.width; x += 2u) {
+                            const uint32_t px = row[x];
+                            if ((px & 0x00FFFFFFu) != 0u) {
+                                ++nz;
+                                if (x < bx0) bx0 = x;
+                                if (x > bx1) bx1 = x;
+                                if (y < by0) by0 = y;
+                                if (y > by1) by1 = y;
+                            }
+                        }
+                    }
+                    auto px_at = [&](uint32_t x, uint32_t y) -> uint32_t {
+                        x = std::min(x, d0.width - 1u);
+                        y = std::min(y, d0.height - 1u);
+                        uint32_t v = 0;
+                        std::memcpy(&v, raw + size_t(y) * d0.pitch + size_t(x) * 4u, 4u);
+                        return v;
+                    };
+                    LOGI("diag: fmv_px f=%llu d=%08X %ux%u pitch=%u nz=%u/%u bbox=(%u,%u..%u,%u) "
+                         "tl=%08X tr=%08X mid=%08X bl=%08X br=%08X",
+                         (unsigned long long)presents_, d0.data, d0.width, d0.height, d0.pitch,
+                         nz, ((d0.width + 1u) / 2u) * ((d0.height + 1u) / 2u),
+                         nz ? bx0 : 0u, nz ? by0 : 0u, nz ? bx1 : 0u, nz ? by1 : 0u,
+                         px_at(8, 8), px_at(d0.width - 8, 8), px_at(d0.width / 2, d0.height / 2),
+                         px_at(8, d0.height - 8), px_at(d0.width - 8, d0.height - 8));
+                }
+            }
+        }
+        const bool is_rt64_draw = (draw_rt_ && draw_rt_->gw <= 64u && draw_rt_->gh <= 64u) ||
+                                  (stages.valid[0] && stages.rt[0] && stages.desc[0].width == 64u &&
+                                   stages.desc[0].height == 32u);
+        if (is_rt64_draw) {
+            static std::unordered_set<uint64_t> s_rt64_seen;
+            const uint64_t sk = Hash(&sh.vh, 8, sh.ph ^ (uint64_t(draw_rt_ ? draw_rt_->gw : 0u) << 1) ^
+                                     (uint64_t(draw_rt_ ? draw_rt_->data : 0u) << 13) ^
+                                     (uint64_t(stages.valid[0] ? stages.desc[0].data : 0u) << 33));
+            if (s_rt64_seen.size() < 24u && s_rt64_seen.insert(sk).second) {
+                float p0[4]{}, u0[4]{};
+                read_attr_f(0, read_idx(0), p0);
+                read_attr_f(1, read_idx(0), u0);
+                auto rtit = stages.rt[0] ? targets_.find(TargetMapKey(stages.desc[0].data, false)) : targets_.end();
+                Target* rt64_src = (rtit != targets_.end()) ? &rtit->second : nullptr;
+                LOGI("diag: rt64 f=%llu rt=%ux%u(d=%08X,drawn=%d) vp=%u,%u,%ux%u vs=%X(vh=%016llx) ps=%X(ph=%016llx) "
+                     "vcnt=%u b=(%u,%X/%X) wm=%X p0=(%.1f,%.1f,%.1f) u0=(%.2f,%.2f) "
+                     "t0=(f=%X,%ux%u,d=%08X,rt=%d,drawn=%d,gen=%llu) t1=(f=%X,%ux%u,d=%08X,rt=%d) "
+                     "psc0=(%.2f,%.2f,%.2f,%.2f) pc0=%08X",
+                     (unsigned long long)presents_, draw_rt_ ? draw_rt_->gw : 0u, draw_rt_ ? draw_rt_->gh : 0u,
+                     draw_rt_ ? draw_rt_->data : 0u, draw_rt_ && draw_rt_->drawn ? 1 : 0,
+                     s.viewport.x, s.viewport.y, s.viewport.w, s.viewport.h,
+                     s.vs_handle, (unsigned long long)sh.vh, s.ps ? s.ps->handle : 0u, (unsigned long long)sh.ph,
+                     a.vertex_count, SimpleState(s, kMBlendEnable) & 1u,
+                     SimpleState(s, kMSrcBlend), SimpleState(s, kMDestBlend), SimpleState(s, kMColorWriteEnable),
+                     p0[0], p0[1], p0[2], u0[0], u0[1],
+                     stages.valid[0] ? stages.desc[0].format : 0u,
+                     stages.valid[0] ? stages.desc[0].width : 0u, stages.valid[0] ? stages.desc[0].height : 0u,
+                     stages.valid[0] ? stages.desc[0].data : 0u, stages.rt[0] ? 1 : 0,
+                     rt64_src && rt64_src->drawn ? 1 : 0, (unsigned long long)(rt64_src ? rt64_src->draw_gen : 0u),
+                     stages.valid[1] ? stages.desc[1].format : 0u,
+                     stages.valid[1] ? stages.desc[1].width : 0u, stages.valid[1] ? stages.desc[1].height : 0u,
+                     stages.valid[1] ? stages.desc[1].data : 0u, stages.rt[1] ? 1 : 0,
+                     s.psc[0][0], s.psc[0][1], s.psc[0][2], s.psc[0][3], SimpleState(s, kMPsConstant0));
+            }
+        }
     }
 
     const bool batch_fill_ok = (s.rs[kRsFillMode] == 0u || s.rs[kRsFillMode] == 0x1B02u);
@@ -7497,6 +7662,24 @@ void VulkanBackend::Clear(const State& s, uint32_t count, const uint8_t* rects, 
 void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects,
                          uint32_t dst_points) {
     Target* src_t = FindTarget(src, false);
+    {
+        static std::unordered_set<uint64_t> s_copy_seen;
+        uint32_t sw = 0, sh = 0, dw = 0, dh = 0;
+        SurfaceSize(src, sw, sh);
+        SurfaceSize(dst, dw, dh);
+        const uint64_t ck = (uint64_t(src.data) << 1) ^ (uint64_t(dst.data) << 17) ^
+                            (uint64_t(sw) << 33) ^ (uint64_t(dw) << 45) ^
+                            uint64_t(src_t && src_t->drawn ? 1 : 0) ^ (uint64_t(count) << 57);
+        if (s_copy_seen.size() < 24u && s_copy_seen.insert(ck).second) {
+            GuestRect g{};
+            int32_t px = 0, py = 0;
+            if (count && src_rects) g = ReadGuestRect(src_rects, 0);
+            if (count && dst_points) ReadGuestPoint(dst_points, 0, px, py);
+            LOGI("diag: copy src=%08X(%ux%u,drawn=%d) dst=%08X(%ux%u) n=%u r0=(%d,%d..%d,%d) p0=(%d,%d)",
+                 src.data, sw, sh, src_t && src_t->drawn ? 1 : 0, dst.data, dw, dh, count,
+                 g.left, g.top, g.right, g.bottom, px, py);
+        }
+    }
     // pixels the CPU made: the copy happens in memory, textures and targets pick it up from there
     if (!src_t || !src_t->drawn) {
         if (!CopySurfaceMemory(src, dst, count, src_rects, dst_points)) {
