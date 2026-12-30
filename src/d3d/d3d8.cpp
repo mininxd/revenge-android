@@ -629,6 +629,15 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
     uint32_t h;
     gpu::SurfaceSize(g_state.rt, w, h);
     g_state.viewport = {0, 0, w, h, 0.0f, 1.0f};
+    {
+        static std::unordered_set<uint64_t> s_rt_seen;
+        uint32_t zw = 0, zh = 0;
+        if (zs) gpu::SurfaceSize(g_state.zs, zw, zh);
+        const uint64_t rk = (uint64_t(w) << 48) | (uint64_t(h) << 32) | (uint64_t(zw) << 16) | zh;
+        if (s_rt_seen.size() < 24 && s_rt_seen.insert(rk).second) {
+            LOGI("diag: SetRenderTarget rt=%08X(%ux%u) zs=%08X(%ux%u)", rt, w, h, zs, zw, zh);
+        }
+    }
     UpdateViewportConstants();
     return 0;
 }
@@ -763,6 +772,19 @@ HLE_STDCALL(D3DDevice_Clear, 6) {
     uint32_t mapped_rects[16 * 4];
     if (rects && game::aspect_fix::MapClearRectsIfMinimap(a[0], rects, mapped_rects, 16)) {
         rects = reinterpret_cast<const uint8_t*>(mapped_rects);
+    }
+    {
+        static std::unordered_set<uint64_t> s_clr_seen;
+        uint32_t rw = 0, rh = 0, zbits = 0;
+        gpu::SurfaceSize(g_state.rt, rw, rh);
+        const float zf = ArgF(a, 4);
+        std::memcpy(&zbits, &zf, 4);
+        const uint64_t ck = (uint64_t(rw) << 48) ^ (uint64_t(rh) << 32) ^ (uint64_t(a[2]) << 16) ^ uint64_t(a[3]) ^ zbits;
+        if (s_clr_seen.size() < 24 && s_clr_seen.insert(ck).second) {
+            LOGI("diag: Clear rt=%ux%u count=%u flags=0x%X color=0x%08X z=%.4f s=%u vp=%u,%u,%ux%u",
+                 rw, rh, a[0], a[2], a[3], zf, a[5],
+                 g_state.viewport.x, g_state.viewport.y, g_state.viewport.w, g_state.viewport.h);
+        }
     }
     if (g_backend) g_backend->Clear(g_state, a[0], rects, a[2], a[3], ArgF(a, 4), a[5]);
     return 0;
@@ -1278,6 +1300,7 @@ bool CaptureNavTriggersBounds(const void* vertices, uint32_t count, uint32_t str
 
 HLE_STDCALL(D3DDevice_DrawVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    Walk(Dev(kDevPush));
     SyncDeferred();
     auto& tel = game::Telemetry();
     if (tel.nav_triggers_capture.load(std::memory_order_relaxed)) {
@@ -1754,10 +1777,19 @@ X86_FUNC(sub_0038DAC0) {
         g_state.rt = SurfaceOf(rt);
         g_state.zs = SurfaceOf(zs);
         game::rt_tracker::RecordActiveTargets(g_state);
-        uint32_t rw = 0, rh = 0;
+        uint32_t rw = 0, rh = 0, zw = 0, zh = 0;
         gpu::SurfaceSize(g_state.rt, rw, rh);
-        LOG_FIRST(16, "d3d: SetRenderTargetFast rt=%08X(%ux%u) zs=%08X (vp=%ux%u)",
-                  rt, rw, rh, zs, g_state.viewport.w, g_state.viewport.h);
+        if (zs) gpu::SurfaceSize(g_state.zs, zw, zh);
+        {
+            static std::unordered_set<uint64_t> s_rtf_seen;
+            const uint64_t rk = ((uint64_t(rw) << 48) | (uint64_t(rh) << 32) | (uint64_t(g_state.viewport.w) << 16) |
+                                 g_state.viewport.h) ^ (uint64_t(zw) << 8) ^ zh;
+            if (s_rtf_seen.size() < 24 && s_rtf_seen.insert(rk).second) {
+                LOGI("diag: SetRenderTargetFast rt=%08X(%ux%u) zs=%08X(%ux%u) vp=%u,%u,%ux%u",
+                     rt, rw, rh, zs, zw, zh,
+                     g_state.viewport.x, g_state.viewport.y, g_state.viewport.w, g_state.viewport.h);
+            }
+        }
         if (kDevBackBuffer != xdk::kUnknown && XDK_CDevice_Flags != xdk::kUnknown &&
             rt == Dev(kDevBackBuffer)) {
             SetDev(XDK_CDevice_Flags, Dev(XDK_CDevice_Flags) & ~0x100u);

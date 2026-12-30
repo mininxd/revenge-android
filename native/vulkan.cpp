@@ -2937,9 +2937,12 @@ private:
 
     std::filesystem::path PipelineCachePath() const {
         char name[96];
-        std::snprintf(name, sizeof(name), "pipelines_%04x_%08x_%08x.bin",
+        std::snprintf(name, sizeof(name), "pipelines_%04x_%08x_%08x",
                       props_.vendorID, props_.deviceID, props_.driverVersion);
         return app::ExeDir() / "shadercache" / name;
+    }
+    std::filesystem::path PsoCacheDir() const {
+        return app::ExeDir() / "shadercache" / "pso";
     }
     VkFormat color_fmt_ = kBgra;
     VkDeviceSize tex_copy_align_ = 16;
@@ -3785,13 +3788,9 @@ bool VulkanBackend::CreateLayouts() {
     pi.setLayoutCount = 1;
     pi.pSetLayouts = &set_layout_;
     VK_CHECK(vkCreatePipelineLayout(dev_, &pi, nullptr, &layout_));
-    // pipelines from earlier runs: scoped per GPU+driver so switching custom drivers never loads a foreign cache;
-    // on the stock system driver, fall back to legacy pipelines.bin so users upgrading from v1.2.3 keep warm PSOs.
+    // pipelines from earlier runs, scoped per GPU+driver so switching custom drivers never loads a foreign cache
     std::vector<char> blob;
     std::ifstream f(PipelineCachePath(), std::ios::binary);
-    if (!f && !vkdrv::GetStatus().active_is_custom) {
-        f.open(app::ExeDir() / "shadercache" / "pipelines.bin", std::ios::binary);
-    }
     if (f) blob.assign(std::istreambuf_iterator<char>(f), {});
     VkPipelineCacheCreateInfo ci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     ci.initialDataSize = blob.size();
@@ -3808,11 +3807,9 @@ bool VulkanBackend::CreateLayouts() {
 namespace {
 
 constexpr uint32_t kPsoCacheMagic = 0x4B4F5350u;  // 'PSOK'
-constexpr uint32_t kPsoCacheVersion = 1u;
 
-struct PsoCacheHeader {
+struct PsoCacheMeta {
     uint32_t magic;
-    uint32_t version;
     uint32_t key_size;
     uint32_t depth_fmt;
     uint32_t vendor_id;
@@ -3840,7 +3837,7 @@ bool ValidWarmRtFormat(uint32_t f) {
 
 void VulkanBackend::WarmShaderAndPipelineCache() {
     const auto t0 = std::chrono::steady_clock::now();
-    // 1. Pre-create VkShaderModules from every SPIR-V shader loaded from shaders_pack_v3.bin
+    // 1. Pre-create VkShaderModules from every unpacked SPIR-V shader loaded from shadercache/shaders/
     size_t warmed_mods = 0;
     vkshader::ForEachCached([&](uint64_t hash, const std::vector<uint32_t>& spv) {
         if (spv.empty() || modules_.find(hash) != modules_.end()) return;
@@ -3854,48 +3851,74 @@ void VulkanBackend::WarmShaderAndPipelineCache() {
         }
     });
 
-    // 2. Pre-warm previously encountered graphics pipelines from pso_cache_v1.bin using VkPipelineCache
+    // 2. Pre-warm previously encountered graphics pipelines from unpacked shadercache/pso/*.pso files
     // within a bounded startup budget (no background compilation thread to avoid pso_cache_lock_ priority inversion).
     size_t warmed_pipes = 0;
     size_t total_keys = 0;
-    const std::filesystem::path p = app::ExeDir() / "shadercache" / "pso_cache_v1.bin";
-    std::ifstream f(p, std::ios::binary);
-    if (f) {
-        PsoCacheHeader hdr{};
-        const uint32_t want_flags = (dynamic_ ? 1u : 0u) | (feats_.fillModeNonSolid ? 2u : 0u) |
-                                    (swap_bgra_to_rgba_ ? 4u : 0u);
-        if (f.read(reinterpret_cast<char*>(&hdr), sizeof(hdr)) && hdr.magic == kPsoCacheMagic &&
-            hdr.version == kPsoCacheVersion && hdr.key_size == sizeof(PsoKey) &&
-            hdr.depth_fmt == uint32_t(depth_fmt_) && hdr.vendor_id == props_.vendorID &&
-            hdr.device_id == props_.deviceID && hdr.driver_ver == props_.driverVersion &&
-            hdr.flags == want_flags) {
-            constexpr size_t kMaxWarmPipelines = 4096u;
+    const std::filesystem::path pso_dir = PsoCacheDir();
+    std::error_code ec;
+    std::filesystem::create_directories(pso_dir, ec);
+    const std::filesystem::path meta_path = pso_dir / "device.meta";
+    const PsoCacheMeta want_meta{
+        kPsoCacheMagic,
+        uint32_t(sizeof(PsoKey)),
+        uint32_t(depth_fmt_),
+        props_.vendorID,
+        props_.deviceID,
+        props_.driverVersion,
+        (dynamic_ ? 1u : 0u) | (feats_.fillModeNonSolid ? 2u : 0u) | (swap_bgra_to_rgba_ ? 4u : 0u),
+    };
+    PsoCacheMeta disk_meta{};
+    bool meta_ok = false;
+    {
+        std::ifstream mf(meta_path, std::ios::binary);
+        if (mf && mf.read(reinterpret_cast<char*>(&disk_meta), sizeof(disk_meta))) {
+            meta_ok = (std::memcmp(&disk_meta, &want_meta, sizeof(want_meta)) == 0);
+        }
+    }
+    if (meta_ok) {
+        constexpr size_t kMaxWarmPipelines = 4096u;
+        for (const auto& ent : std::filesystem::directory_iterator(pso_dir, ec)) {
+            if (total_keys >= kMaxWarmPipelines) break;
+            if (!ent.is_regular_file(ec) || ent.path().extension() != ".pso") continue;
+            std::ifstream f(ent.path(), std::ios::binary | std::ios::ate);
+            if (!f || f.tellg() != std::streamsize(sizeof(PsoKey))) continue;
             PsoKey k{};
-            while (total_keys < kMaxWarmPipelines && f.read(reinterpret_cast<char*>(&k), sizeof(k))) {
-                ++total_keys;
-                if (k.buffers > 16u || k.has_rt > 1u || k.has_ds > 1u || (!k.has_rt && !k.has_ds)) continue;
-                if (k.has_rt && !ValidWarmRtFormat(k.rtfmt)) continue;
-                const uint32_t smp = k.samples ? k.samples : uint32_t(VK_SAMPLE_COUNT_1_BIT);
-                if (smp != uint32_t(VK_SAMPLE_COUNT_1_BIT) && (msaa_caps_ & smp) == 0u) continue;
-                auto vit = modules_.find(k.vs);
-                auto pit = modules_.find(k.ps);
-                if (vit == modules_.end() || pit == modules_.end() || !vit->second || !pit->second) continue;
+            f.seekg(0);
+            if (!f.read(reinterpret_cast<char*>(&k), sizeof(k))) continue;
+            ++total_keys;
+            if (k.buffers > 16u || k.has_rt > 1u || k.has_ds > 1u || (!k.has_rt && !k.has_ds)) continue;
+            if (k.has_rt && !ValidWarmRtFormat(k.rtfmt)) continue;
+            const uint32_t smp = k.samples ? k.samples : uint32_t(VK_SAMPLE_COUNT_1_BIT);
+            if (smp != uint32_t(VK_SAMPLE_COUNT_1_BIT) && (msaa_caps_ & smp) == 0u) continue;
+            auto vit = modules_.find(k.vs);
+            auto pit = modules_.find(k.ps);
+            if (vit == modules_.end() || pit == modules_.end() || !vit->second || !pit->second) continue;
 
-                const uint64_t h = Hash(&k, sizeof(k));
-                if (pso_record_hashes_.insert(h).second) {
-                    pso_records_.push_back(k);
-                }
-                const auto elapsed_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-                if (elapsed_ms < 1200) {
-                    if (EnsurePipeline(k, vit->second, pit->second, false) != VK_NULL_HANDLE) {
-                        ++warmed_pipes;
-                    }
+            const uint64_t h = Hash(&k, sizeof(k));
+            if (pso_record_hashes_.insert(h).second) {
+                pso_records_.push_back(k);
+            }
+            const auto elapsed_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            if (elapsed_ms < 1200) {
+                if (EnsurePipeline(k, vit->second, pit->second, false) != VK_NULL_HANDLE) {
+                    ++warmed_pipes;
                 }
             }
-            pso_saved_count_ = pso_records_.size();
-            pipelines_saved_ = pipelines_created_;
         }
+        pso_saved_count_ = pso_records_.size();
+        pipelines_saved_ = pipelines_created_;
+    } else if (!ec) {
+        std::vector<std::filesystem::path> stale;
+        for (const auto& ent : std::filesystem::directory_iterator(pso_dir, ec)) {
+            if (ent.is_regular_file(ec) && ent.path().extension() == ".pso") {
+                stale.push_back(ent.path());
+            }
+        }
+        for (const auto& sp : stale) std::filesystem::remove(sp, ec);
+        std::ofstream mf(meta_path, std::ios::binary | std::ios::trunc);
+        if (mf) mf.write(reinterpret_cast<const char*>(&want_meta), sizeof(want_meta));
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (warmed_mods > 0 || warmed_pipes > 0) {
@@ -6381,7 +6404,14 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed)
         return BindTargetTexture(s, stage, d, tit->second, true, stages);
     if (d.cube && !fi.depth && !fi.compressed) {
-        if (VkImageView cv = BindTargetCubeTexture(stage, d, fi, stages)) return cv;
+        VkImageView cv = BindTargetCubeTexture(stage, d, fi, stages);
+        static std::unordered_set<uint32_t> s_cube_seen;
+        if (s_cube_seen.size() < 16 && s_cube_seen.insert(d.data).second) {
+            LOGI("diag: cube bind stage=%d %ux%u fmt=0x%X levels=%u data=0x%08X src=%s",
+                 stage, d.width, d.height, d.format, d.levels, d.data,
+                 cv ? "rt_cube" : "guest_cube");
+        }
+        if (cv) return cv;
     }
     return BindGuestTexture(s, stage, d, fi, stages);
 }
@@ -6750,6 +6780,44 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         return;
     }
     game::objlog::LogDrawState(s);
+    {
+        // Bounded unique 3D draw state snapshot to diagnose garage/sky rendering via app_logs.txt + unpacked .spv hashes.
+        static std::unordered_set<uint64_t> s_diag_draws;
+        const bool is_3d_rt = draw_rt_ && (draw_rt_->gw >= 640u || draw_rt_->gw == 128u || stages.info[0].kind == kTexCube ||
+                                          stages.info[1].kind == kTexCube || stages.info[2].kind == kTexCube);
+        if (is_3d_rt && !a.pretransformed && s_diag_draws.size() < 96u) {
+            const uint32_t zen = s.rs[kRsZEnable];
+            const uint32_t zwrite = SimpleState(s, kMZWriteEnable) & 1u;
+            const uint32_t zfunc = SimpleState(s, kMZFunc);
+            const uint32_t cull = s.rs[kRsCullMode];
+            const uint32_t blend = SimpleState(s, kMBlendEnable) & 1u;
+            const uint32_t wmask = SimpleState(s, kMColorWriteEnable);
+            const uint32_t fog_en = s.rs[kRsFogEnable];
+            const uint64_t dk = Hash(&sh.vh, 8, sh.ph ^ (uint64_t(s.rs[kRsPsTextureModes]) << 1) ^
+                                     (uint64_t(draw_rt_->gw) << 21) ^ (uint64_t(stages.info[0].kind) << 33) ^
+                                     (uint64_t(stages.info[1].kind) << 36) ^ (uint64_t(zfunc) << 39) ^
+                                     (uint64_t(fog_en) << 51) ^ (uint64_t(cull) << 52) ^ (uint64_t(wmask == 0) << 62));
+            if (s_diag_draws.insert(dk).second) {
+                LOGI("diag: draw f=%llu rt=%ux%u ds=%d vp=%u,%u,%ux%u vs=%X(vh=%016llx) ps=%X(ph=%016llx) prog=%d m=0x%X "
+                     "z=(%u,w=%u,f=%X) cull=%X ff=%X b=(%u,%X/%X,%X) wm=%X fog=(%u,%u,%.1f..%.1f,c=%08X) tf=%08X "
+                     "t0=(k=%u,f=%X,%ux%u,d=%08X,rt=%d) t1=(k=%u,f=%X,%ux%u,d=%08X,rt=%d)",
+                     (unsigned long long)presents_, draw_rt_->gw, draw_rt_->gh, draw_ds_ ? 1 : 0,
+                     s.viewport.x, s.viewport.y, s.viewport.w, s.viewport.h,
+                     s.vs_handle, (unsigned long long)sh.vh, s.ps ? s.ps->handle : 0u, (unsigned long long)sh.ph,
+                     pk.programmable ? 1 : 0, s.rs[kRsPsTextureModes],
+                     zen, zwrite, zfunc, cull, s.rs[kRsFrontFace],
+                     blend, SimpleState(s, kMSrcBlend), SimpleState(s, kMDestBlend), SimpleState(s, kMBlendOp),
+                     wmask, fog_en, s.rs[kRsFogTableMode], Bits(s.rs[kRsFogStart]), Bits(s.rs[kRsFogEnd]),
+                     s.rs[kRsFogColor], s.rs[kRsTextureFactor],
+                     stages.info[0].kind, stages.valid[0] ? stages.desc[0].format : 0u,
+                     stages.valid[0] ? stages.desc[0].width : 0u, stages.valid[0] ? stages.desc[0].height : 0u,
+                     stages.valid[0] ? stages.desc[0].data : 0u, stages.rt[0] ? 1 : 0,
+                     stages.info[1].kind, stages.valid[1] ? stages.desc[1].format : 0u,
+                     stages.valid[1] ? stages.desc[1].width : 0u, stages.valid[1] ? stages.desc[1].height : 0u,
+                     stages.valid[1] ? stages.desc[1].data : 0u, stages.rt[1] ? 1 : 0);
+            }
+        }
+    }
 
     const bool batch_fill_ok = (s.rs[kRsFillMode] == 0u || s.rs[kRsFillMode] == 0x1B02u);
     const bool batch_4strip = (a.topology == Topology::Triangles) && !a.index_count && (a.buffer_count == 1u) &&
@@ -8352,40 +8420,47 @@ void VulkanBackend::SavePipelineCache(bool sync) {
 void VulkanBackend::SavePsoKeys(bool sync) {
     if (!dev_) return;
     if (!sync && pso_saving_.load(std::memory_order_relaxed)) return;
-    std::vector<PsoKey> snap;
+    std::vector<PsoKey> new_keys;
     {
         std::lock_guard<std::mutex> lk(pso_cache_lock_);
-        if (pso_records_.empty() || pso_records_.size() == pso_saved_count_) return;
-        snap = pso_records_;
-        pso_saved_count_ = snap.size();
+        if (pso_records_.empty() || pso_records_.size() <= pso_saved_count_) return;
+        new_keys.assign(pso_records_.begin() + std::ptrdiff_t(pso_saved_count_), pso_records_.end());
+        pso_saved_count_ = pso_records_.size();
     }
-    PsoCacheHeader hdr{};
-    hdr.magic = kPsoCacheMagic;
-    hdr.version = kPsoCacheVersion;
-    hdr.key_size = uint32_t(sizeof(PsoKey));
-    hdr.depth_fmt = uint32_t(depth_fmt_);
-    hdr.vendor_id = props_.vendorID;
-    hdr.device_id = props_.deviceID;
-    hdr.driver_ver = props_.driverVersion;
-    hdr.flags = (dynamic_ ? 1u : 0u) | (feats_.fillModeNonSolid ? 2u : 0u) |
-                (swap_bgra_to_rgba_ ? 4u : 0u);
+    const PsoCacheMeta meta{
+        kPsoCacheMagic,
+        uint32_t(sizeof(PsoKey)),
+        uint32_t(depth_fmt_),
+        props_.vendorID,
+        props_.deviceID,
+        props_.driverVersion,
+        (dynamic_ ? 1u : 0u) | (feats_.fillModeNonSolid ? 2u : 0u) | (swap_bgra_to_rgba_ ? 4u : 0u),
+    };
 
-    const std::filesystem::path p = app::ExeDir() / "shadercache" / "pso_cache_v1.bin";
-    auto write_fn = [p, hdr, keys = std::move(snap)]() mutable {
+    const std::filesystem::path pso_dir = PsoCacheDir();
+    auto write_fn = [pso_dir, meta, keys = std::move(new_keys)]() mutable {
         std::error_code ec;
-        std::filesystem::create_directories(p.parent_path(), ec);
-        std::filesystem::path tmp = p;
-        tmp += ".tmp";
-        {
-            std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            if (f) {
-                f.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
-                f.write(reinterpret_cast<const char*>(keys.data()),
-                        std::streamsize(keys.size() * sizeof(PsoKey)));
-                f.flush();
-            }
+        std::filesystem::create_directories(pso_dir, ec);
+        const std::filesystem::path meta_path = pso_dir / "device.meta";
+        if (!std::filesystem::exists(meta_path, ec)) {
+            std::ofstream mf(meta_path, std::ios::binary | std::ios::trunc);
+            if (mf) mf.write(reinterpret_cast<const char*>(&meta), sizeof(meta));
         }
-        std::filesystem::rename(tmp, p, ec);
+        for (const PsoKey& k : keys) {
+            const uint64_t h = Hash(&k, sizeof(k));
+            char name[32];
+            std::snprintf(name, sizeof(name), "%016llx.pso", (unsigned long long)h);
+            const std::filesystem::path dst = pso_dir / name;
+            const std::filesystem::path tmp = pso_dir / (std::string(name) + ".tmp");
+            {
+                std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+                if (f) {
+                    f.write(reinterpret_cast<const char*>(&k), std::streamsize(sizeof(PsoKey)));
+                    f.flush();
+                }
+            }
+            std::filesystem::rename(tmp, dst, ec);
+        }
     };
     if (sync) {
         write_fn();

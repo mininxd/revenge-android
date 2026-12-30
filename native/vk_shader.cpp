@@ -32,7 +32,7 @@ std::mutex g_cache_lock;
 std::unordered_map<uint64_t, std::vector<uint32_t>> g_mem_cache;
 std::unordered_set<uint64_t> g_persisted;
 
-// Async background writer for packed SPIR-V archive (eliminates Android FUSE open/write stalls on render thread)
+// Async background writer for unpacked SPIR-V files (eliminates Android FUSE open/write stalls on render thread)
 struct PendingSpv {
     uint64_t hash;
     std::vector<uint32_t> spirv;
@@ -46,10 +46,6 @@ bool g_io_busy = false;
 bool g_io_flush_req = false;
 
 std::atomic<bool> g_relaxed_precision{true};
-
-// bumped when the translation below changes, so older cached modules are not used
-constexpr uint32_t kCacheVersion = 6;
-constexpr uint32_t kPackMagic = 0x53505650u;  // 'SPVP'
 
 struct Param {
     std::string type, name;
@@ -131,57 +127,69 @@ std::string Adapt(const std::string& hlsl) {
     return std::regex_replace(s, attr, "$1[[vk::location($3)]] $2");
 }
 
-std::filesystem::path CachePath(uint64_t hash) {
-    char name[40];
-    std::snprintf(name, sizeof(name), "%016llx_%u.spv", (unsigned long long)hash, kCacheVersion);
-    return g_dir / name;
+std::filesystem::path ShaderDir() {
+    return g_dir.empty() ? std::filesystem::path() : (g_dir / "shaders");
 }
 
-std::filesystem::path PackPath() {
-    char name[40];
-    std::snprintf(name, sizeof(name), "shaders_pack_v%u.bin", kCacheVersion);
-    return g_dir / name;
+std::filesystem::path CachePath(uint64_t hash) {
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.spv", (unsigned long long)hash);
+    return ShaderDir() / name;
+}
+
+bool ParseHexHash16(const std::string& s, uint64_t& out) {
+    if (s.size() != 16u) return false;
+    uint64_t v = 0;
+    for (unsigned char c : s) {
+        uint64_t d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = 10u + (c - 'a');
+        else if (c >= 'A' && c <= 'F') d = 10u + (c - 'A');
+        else return false;
+        v = (v << 4) | d;
+    }
+    out = v;
+    return true;
 }
 
 void StartIoThreadLocked() {
     if (g_io_started || g_dir.empty()) return;
     g_io_started = true;
-    const std::filesystem::path pack_path = PackPath();
-    std::thread([pack_path] {
+    const std::filesystem::path shader_dir = ShaderDir();
+    std::thread([shader_dir] {
         // Relaxed background I/O priority so shader persistence never preempts render/game/audio threads.
         setpriority(PRIO_PROCESS, 0, 10);
+        std::error_code ec;
+        std::filesystem::create_directories(shader_dir, ec);
         for (;;) {
             std::deque<PendingSpv> batch;
             {
                 std::unique_lock lk(g_io_lock);
                 g_io_cv.wait(lk, [] { return !g_io_queue.empty(); });
-                // Coalesce bursts of newly compiled shaders for 1.5s into one calm disk append
-                // (unless Flush() was requested or >= 64 shaders are queued).
+                // Coalesce bursts of newly compiled shaders for 1.5s (unless Flush() or >= 64 queued).
                 while (!g_io_flush_req && g_io_queue.size() < 64u) {
                     const size_t before = g_io_queue.size();
                     g_io_cv.wait_for(lk, std::chrono::milliseconds(1500),
                                      [before] { return g_io_flush_req || g_io_queue.size() != before; });
-                    if (g_io_queue.size() == before) break;  // quiet window elapsed
+                    if (g_io_queue.size() == before) break;
                 }
                 batch.swap(g_io_queue);
                 g_io_busy = true;
             }
-            {
-                std::ofstream f(pack_path, std::ios::binary | std::ios::app);
-                if (f) {
-                    struct EntryHeader {
-                        uint32_t magic;
-                        uint32_t word_count;
-                        uint64_t hash;
-                    };
-                    for (const PendingSpv& job : batch) {
-                        EntryHeader hdr{kPackMagic, uint32_t(job.spirv.size()), job.hash};
-                        f.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+            for (const PendingSpv& job : batch) {
+                char name[32];
+                std::snprintf(name, sizeof(name), "%016llx.spv", (unsigned long long)job.hash);
+                const std::filesystem::path dst = shader_dir / name;
+                const std::filesystem::path tmp = shader_dir / (std::string(name) + ".tmp");
+                {
+                    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+                    if (f) {
                         f.write(reinterpret_cast<const char*>(job.spirv.data()),
                                 std::streamsize(job.spirv.size() * 4));
+                        f.flush();
                     }
-                    f.flush();
                 }
+                std::filesystem::rename(tmp, dst, ec);
             }
             {
                 std::lock_guard lk(g_io_lock);
@@ -202,28 +210,33 @@ void QueuePersistLocked(uint64_t hash, const std::vector<uint32_t>& spirv) {
     g_io_cv.notify_one();
 }
 
-void LoadPackIntoMemory() {
-    if (g_dir.empty()) return;
-    std::ifstream f(PackPath(), std::ios::binary);
-    if (!f) return;
+void LoadUnpackedIntoMemory() {
+    const std::filesystem::path shader_dir = ShaderDir();
+    if (shader_dir.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(shader_dir, ec);
+    if (ec) return;
     size_t loaded = 0;
-    struct EntryHeader {
-        uint32_t magic;
-        uint32_t word_count;
-        uint64_t hash;
-    } hdr{};
     std::lock_guard lk(g_cache_lock);
-    while (f.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) {
-        if (hdr.magic != kPackMagic || hdr.word_count == 0 || hdr.word_count > (4u << 20)) break;
-        std::vector<uint32_t> spv(hdr.word_count);
-        if (!f.read(reinterpret_cast<char*>(spv.data()), std::streamsize(size_t(hdr.word_count) * 4))) break;
-        g_mem_cache[hdr.hash] = std::move(spv);
-        g_persisted.insert(hdr.hash);
+    for (const auto& ent : std::filesystem::directory_iterator(shader_dir, ec)) {
+        if (!ent.is_regular_file(ec)) continue;
+        const std::filesystem::path p = ent.path();
+        if (p.extension() != ".spv") continue;
+        uint64_t hash = 0;
+        if (!ParseHexHash16(p.stem().string(), hash)) continue;
+        std::ifstream f(p, std::ios::binary | std::ios::ate);
+        if (!f) continue;
+        const std::streamsize n = f.tellg();
+        if (n <= 0 || n % 4 != 0 || n > std::streamsize(16u << 20)) continue;
+        std::vector<uint32_t> spv(size_t(n) / 4);
+        f.seekg(0);
+        if (!f.read(reinterpret_cast<char*>(spv.data()), n)) continue;
+        g_mem_cache[hash] = std::move(spv);
+        g_persisted.insert(hash);
         ++loaded;
     }
     if (loaded > 0) {
-        LOGI("[OK] vkshader: preloaded %zu unique cached SPIR-V shaders from shaders_pack_v%u.bin",
-             g_mem_cache.size(), kCacheVersion);
+        LOGI("[OK] vkshader: preloaded %zu unpacked SPIR-V shaders from shadercache/shaders/", loaded);
     }
 }
 
@@ -244,11 +257,10 @@ bool Load(uint64_t hash, std::vector<uint32_t>& spirv) {
     spirv.resize(size_t(n) / 4);
     f.seekg(0);
     if (!f.read(reinterpret_cast<char*>(spirv.data()), n)) return false;
-    // Migrate legacy individual .spv into packed cache asynchronously
     {
         std::lock_guard lk(g_cache_lock);
         g_mem_cache[hash] = spirv;
-        QueuePersistLocked(hash, spirv);
+        g_persisted.insert(hash);
     }
     return true;
 }
@@ -391,7 +403,7 @@ void Init(const std::filesystem::path& cache_dir) {
     std::error_code ec;
     std::filesystem::create_directories(cache_dir, ec);
     g_dir = ec ? std::filesystem::path() : cache_dir;
-    LoadPackIntoMemory();
+    LoadUnpackedIntoMemory();
 }
 
 void SetRelaxedPrecisionEnabled(bool enabled) {
