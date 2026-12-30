@@ -213,7 +213,7 @@ void ShapeSticks(Pad& p) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativePadIdentity(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativePadIdentity(
         JNIEnv* env, jclass, jint vendor, jint product, jstring descriptor) {
     if (!descriptor) return 0;
     const char* text = env->GetStringUTFChars(descriptor, nullptr);
@@ -224,7 +224,7 @@ Java_io_github_miminxd_revengerecomp_RevengeActivity_nativePadIdentity(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeLooseKey(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseKey(
         JNIEnv*, jclass, jint device, jlong identity, jint code, jboolean down, jboolean repeat) {
     int bit, analog;
     LooseKey(code, bit, analog);
@@ -244,7 +244,7 @@ Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeLooseKey(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeLooseAxes(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseAxes(
         JNIEnv*, jclass, jint device, jlong identity, jfloat lx, jfloat ly, jfloat rx, jfloat ry,
         jfloat lt, jfloat rt, jfloat hx, jfloat hy) {
     std::lock_guard lock(g_loose_lock);
@@ -265,13 +265,13 @@ Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeLooseAxes(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeLooseRemove(JNIEnv*, jclass, jint device) {
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseRemove(JNIEnv*, jclass, jint device) {
     std::lock_guard lock(g_loose_lock);
     g_loose.erase(device);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeLooseRelease(JNIEnv*, jclass) {
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseRelease(JNIEnv*, jclass) {
     std::lock_guard lock(g_loose_lock);
     g_loose.clear();
 }

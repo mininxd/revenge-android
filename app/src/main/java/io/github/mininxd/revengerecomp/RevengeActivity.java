@@ -1,4 +1,4 @@
-package io.github.miminxd.revengerecomp;
+package io.github.mininxd.revengerecomp;
 
 import android.Manifest;
 import android.app.AlertDialog;

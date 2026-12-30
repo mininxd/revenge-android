@@ -47,7 +47,7 @@ Burnout Revenge uses link-time code generation (`D3D8LTCG`). `xbe_symbols` autom
 
 Revenge uses the same storage and import flow as **MC3D Remix**:
 
-1. Install the APK (`Revenge.apk`, package `io.github.miminxd.revengerecomp`).
+1. Install the APK (`Revenge.apk`, package `io.github.mininxd.revengerecomp`).
 2. Launch **Revenge** and grant **"All files access"** (`MANAGE_EXTERNAL_STORAGE`) when prompted.
 3. Place your **Burnout Revenge (USA)** disc image (`.iso` / `.xiso`) or extracted game folder (with `default.xbe`, `Data/`, `FE/`, `Graphics/`, `Language/`, `PVEH/`, `Sound/`, `Tracks/`, `ovid/`) in:
    ```text

@@ -1266,13 +1266,13 @@ void Tick() {
 }  // namespace audio
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeSetAudioPaused(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeSetAudioPaused(
     JNIEnv*, jclass, jboolean paused) {
     audio::SetPaused(paused != JNI_FALSE);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeOnAudioRouteChanged(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeOnAudioRouteChanged(
     JNIEnv*, jclass) {
     audio::RequestReopen("android_audio_route");
 }

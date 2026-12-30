@@ -8637,7 +8637,7 @@ void RequestLowMemoryTrim() {
 }  // namespace gpu
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeOnTrimMemory(JNIEnv*, jclass, jint level) {
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeOnTrimMemory(JNIEnv*, jclass, jint level) {
     gpu::RequestLowMemoryTrim();
     vkdrv::OnTrimMemory(static_cast<int>(level));
 }

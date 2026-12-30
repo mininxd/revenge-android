@@ -1464,7 +1464,7 @@ void OnCustomDriverImported(bool ok,
 }  // namespace vkdrv
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeSetDriverPaths(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeSetDriverPaths(
     JNIEnv* env, jclass, jstring files_dir, jstring cache_dir, jstring native_lib_dir) {
     auto to_utf8 = [env](jstring js) -> std::string {
         if (!js) return {};
@@ -1481,7 +1481,7 @@ Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeSetDriverPaths(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeOnCustomDriverImported(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeOnCustomDriverImported(
     JNIEnv* env, jclass,
     jboolean ok,
     jstring driver_dir,
@@ -1554,7 +1554,7 @@ std::string JsonEscape(const std::string& in) {
 }  // namespace
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeGetDriverStatusJson(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeGetDriverStatusJson(
     JNIEnv* env, jclass) {
     const vkdrv::DriverRuntimeStatus st = vkdrv::GetStatus();
     std::string j = "{";
@@ -1603,19 +1603,19 @@ Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeGetDriverStatusJson(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeSetPendingUseCustom(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeSetPendingUseCustom(
     JNIEnv*, jclass, jboolean use_custom) {
     vkdrv::SetPendingUseCustom(use_custom != JNI_FALSE);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeClearCustomDriver(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeClearCustomDriver(
     JNIEnv*, jclass) {
     vkdrv::ClearCustomDriver();
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeSavePendingDriverConfig(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeSavePendingDriverConfig(
     JNIEnv*, jclass) {
     const bool ok = vkdrv::SavePendingConfig();
     vkdrv::FlushDriverLog();

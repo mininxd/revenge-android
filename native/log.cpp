@@ -77,7 +77,7 @@ static void EnsureLogFileOpenLocked() {
             std::fprintf(g_file, "       BURNOUT REVENGE - RUNTIME EXECUTION LOG\n");
             std::fprintf(g_file, "================================================================================\n");
             std::fprintf(g_file, "Session Started: %s\n", time_str);
-            std::fprintf(g_file, "Package:         io.github.miminxd.revengerecomp\n");
+            std::fprintf(g_file, "Package:         io.github.mininxd.revengerecomp\n");
             std::fprintf(g_file, "Build Commit:    %s\n", REVENGE_COMMIT);
             std::fprintf(g_file, "Architecture:    aarch64-linux-android\n");
             std::fprintf(g_file, "Log Mode:        Continuous Persistent File Logging\n");
@@ -272,7 +272,7 @@ void SaveCrashReport(const char* category, const char* details, const void*) {
     ss << "       BURNOUT REVENGE - APPLICATION CRASH REPORT\n";
     ss << "================================================================================\n";
     ss << "Timestamp:    " << time_str << "\n";
-    ss << "Package:      io.github.miminxd.revengerecomp\n";
+    ss << "Package:      io.github.mininxd.revengerecomp\n";
     ss << "Build Commit: " << REVENGE_COMMIT << "\n";
     ss << "Architecture: aarch64-linux-android\n";
     ss << "Crash Type:   " << (category ? category : "Fatal Crash") << "\n";
@@ -343,7 +343,7 @@ void SaveCrashReport(const char* category, const char* details, const void*) {
 
 // JNI export so Java uncaught exceptions dump through this same crash pipeline
 extern "C" JNIEXPORT void JNICALL
-Java_io_github_miminxd_revengerecomp_RevengeActivity_nativeRecordCrash(
+Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeRecordCrash(
     JNIEnv* env, jclass, jstring category, jstring details) {
     const char* cat = category ? env->GetStringUTFChars(category, nullptr) : "Java Exception";
     const char* det = details ? env->GetStringUTFChars(details, nullptr) : "";
