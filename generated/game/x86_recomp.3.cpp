@@ -14762,6 +14762,8 @@ loc_000421A3:
 	// 000421A3 call 0x00392400
 	X86_PUSH32(0x421A8u); sub_00392400(ctx, base);
 loc_000421A8:
+	X86_SAVE_FLAGS();
+	LockVertexBufferEDI(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 000421A8 mov edi, [edi+0x04]
 	{ uint32_t ea = (uint32_t)(ctx.edi + 0x4u); ctx.edi = (uint32_t)(X86_MEM32(ea)); }
 	// 000421AB mov eax, [esp+0x20]
@@ -15131,6 +15133,8 @@ loc_000421A3:
 	// 000421A3 call 0x00392400
 	X86_PUSH32(0x421A8u); sub_00392400(ctx, base);
 loc_000421A8:
+	X86_SAVE_FLAGS();
+	LockVertexBufferEDI(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 000421A8 mov edi, [edi+0x04]
 	{ uint32_t ea = (uint32_t)(ctx.edi + 0x4u); ctx.edi = (uint32_t)(X86_MEM32(ea)); }
 	// 000421AB mov eax, [esp+0x20]

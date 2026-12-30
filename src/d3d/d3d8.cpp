@@ -1,5 +1,5 @@
 // Direct3D 8 (XDK 5849) entry points the title calls, implemented on the host renderer.
-// Resource creation, locking and the XG helpers stay recompiled: they only manage memory.
+// The recompiled XDK handles resource layout, allocation and lock address calculations.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -13,6 +13,7 @@
 #include "core/diag.h"
 #include "cpu/x86_ops.h"
 #include "d3d/gpu_frame.h"
+#include "d3d/resource.h"
 #include "game/aspect_fix.h"
 #include "game/object_logger.h"
 #include "game/rt_tracker.h"
@@ -77,6 +78,8 @@ constexpr uint32_t kDevSuperX = XDK_CDevice_SuperSampleX;
 constexpr uint32_t kDevSuperY = XDK_CDevice_SuperSampleY;
 constexpr uint32_t kDevTransforms = XDK_CDevice_Transforms;
 constexpr uint32_t kDevPalettes = XDK_CDevice_Palettes;
+constexpr uint32_t kDevMultiSampleType = 0x196C;  // written at 0x3950F6, read by GetDesc at 0x392ED3
+constexpr uint32_t kReportPages = 0x7D4;
 constexpr uint32_t kStageStates = XDK_TextureState_Stage;
 constexpr uint32_t kStreamSize = XDK_Stream_Size;
 
@@ -95,13 +98,22 @@ constexpr uint32_t kInternalRefs = 0x780000;
 constexpr uint32_t kTitleRefs = 0xFFFF;  // the title's references
 constexpr uint32_t kInternalRef = 0x80000;
 constexpr uint32_t kTypeMask = 0x70000;
-constexpr uint32_t kTypeTexture = 0x40000;
 constexpr uint32_t kTypeSurface = 0x50000;
 
 constexpr uint32_t kVsConstants = 192;  // hardware vertex constant registers
 constexpr uint32_t kPsConstants = 16;
 
 gpu::State g_state;
+// Revenge cycles through ten slots in one 256-entry XDK report page.
+// A late GPU result must never complete a newer test using the same slot.
+constexpr uint32_t kReportPending = 0xFFFFFFFF;
+struct VisibilityReport {
+    uint32_t address = 0, ticket = 0, pixels = kReportPending;
+    uint64_t time = 0;
+};
+std::array<VisibilityReport, 256> g_reports;
+std::mutex g_report_lock;
+
 std::unique_ptr<gpu::Backend> g_backend;
 std::recursive_mutex g_lock;
 
@@ -117,9 +129,7 @@ uint32_t g_walk = 0;  // first scratch command not read yet
 uint32_t Dev(uint32_t off) { return R32(kDevice + off); }
 void SetDev(uint32_t off, uint32_t v) { W32(kDevice + off, v); }
 
-// The device's own references: a count in bits 19 to 22 of the resource's first dword. A surface's first one
-// also holds its parent. Verified identical to XDK D3D_InternalAddRef (0x00414590) / D3D_InternalRelease (0x00414730):
-// handle the common non-freeing refcount updates inline to avoid GUEST_CALL / x86_icall on every bind.
+// The first device reference to a surface retains its parent independently of public AddRef.
 void AddRef(X86Context& ctx, uint32_t res) {
     (void)ctx;
     if (!res) return;
@@ -332,6 +342,7 @@ PresentParams ReadPresentParams(uint32_t pp) {
 void SetFrameBufferStates(const PresentParams& p) {
     constexpr uint32_t kRsSwapFilter = 126;
     const uint32_t ms = p.multi_sample_type;
+    SetDev(kDevMultiSampleType, ms ? ms : 0x11);
     const uint32_t filter = (ms & 0x100) ? 4 : (ms & 0x200) ? 5 : 2;
     const uint32_t mode = (ms & 0x1000) ? ((ms & 0xFF) == 0x21 ? 1 : 2) : 0;
     SetComplex(kRsSwapFilter, filter);
@@ -481,9 +492,17 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
 
 HLE_STDCALL(D3DDevice_Release, 0) { return 1; }
 
-// synchronisation, the renderer never runs behind
-
 namespace {
+constexpr uint32_t kLockNoOverwrite = 0x20;
+constexpr uint32_t kLockReadOnly = 0x80;
+
+void PrepareBufferLock(uint32_t res, uint32_t flags) {
+    if (!res || (flags & kLockReadOnly)) return;
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend && !(flags & kLockNoOverwrite)) g_backend->WaitResource(res);
+    gpu::MarkDirty(res);
+}
+
 // perf diagnostic: who blocks on which surface, once each
 void LogBlockOnce(X86Context& ctx, uint32_t data) {
     static std::unordered_set<uint32_t> seen;
@@ -494,47 +513,51 @@ void LogBlockOnce(X86Context& ctx, uint32_t data) {
         uint32_t v = R32(ctx.esp + i * 4);
         if (v >= X86CodeBase && v < X86CodeEnd) code[n++] = v;
     }
-    LOGI("d3d: BlockOnResource on surface %08X, stack %08X %08X %08X %08X", data, code[0], code[1], code[2], code[3]);
+    LOGI("d3d: lock on surface %08X, stack %08X %08X %08X %08X", data, code[0], code[1], code[2], code[3]);
+}
+
+// BlockOnResource has already waited for queued draws unless NOOVERWRITE
+// skipped it. Only locks need the pixels back, at the actual face/mip address.
+void LockPixels(X86Context& ctx, uint32_t res, uint32_t data, uint32_t flags) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (g_backend) {
+        if (flags & kLockNoOverwrite) {
+            g_backend->SyncLate(data);
+        } else {
+            LogBlockOnce(ctx, data);
+            g_backend->Sync(data, 0);
+        }
+    }
+    if (!(flags & kLockReadOnly)) {
+        gpu::MarkDataDirty(data);
+        const uint32_t owner_data = gpu::ResourceData(res);
+        if (owner_data != data) gpu::MarkDataDirty(owner_data);
+    }
 }
 }  // namespace
 
+// The recompiled BlockUntilNotBusy and the XDK destructor both call this with ECX.
 HLE_STDCALL(D3D_BlockOnResource, 1) {
-    uint32_t res = a[0];
-    if (res && g_backend) {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        uint32_t type = R32(res + kResCommon) & kTypeMask;
-        if (type == kTypeTexture || type == kTypeSurface) {
-            uint32_t data = mem::VirtualFromPhysical(R32(res + kResData));
-            LogBlockOnce(ctx, data);
-            g_backend->Sync(data, 0);
-        } else {
-            g_backend->WaitResource(res);
-        }
-    }
-    gpu::MarkDirty(res);
-    return 0;
-}
-// lock(resource, face, level, locked, rect, flags): D3DLOCK_NOOVERWRITE skips the block above, yet a
-// title may read what the GPU drew
-HLE_WRAP(Lock2DSurface, 6) {
-    uint32_t res = a[0];
-    if ((a[5] & 0x20) && res && g_backend) {  // D3DLOCK_NOOVERWRITE
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        g_backend->SyncLate(mem::VirtualFromPhysical(R32(res + kResData)));
-    }
-}
-HLE_STDCALL(D3DResource_BlockUntilNotBusy, 1) {
     if (a[0] && g_backend) {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         g_backend->WaitResource(a[0]);
     }
-    gpu::MarkDirty(a[0]);
     return 0;
 }
-HLE_STDCALL(D3DResource_IsBusy, 1) {
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
-    return a[0] && g_backend && g_backend->Busy(a[0]) ? 1 : 0;
-}
+
+// Keep the XDK's conditional vertex cache flush (flag 0x10), address alias and ret 8.
+HLE_WRAP(D3DVertexBuffer_Lock2, 2) { PrepareBufferLock(a[0], a[1]); }
+HLE_WRAP(D3DPalette_Lock2, 2) { PrepareBufferLock(a[0], a[1]); }
+
+void LockVertexBufferEDI(X86Context& ctx, uint8_t*) { PrepareBufferLock(ctx.edi, 0); }
+void LockVertexBufferEBP(X86Context& ctx, uint8_t*) { PrepareBufferLock(ctx.ebp, 0); }
+
+// Immediately after the XDK layout helper returns, before applying the rect or write-combine alias.
+void LockSurfacePixels(X86Context& ctx, uint8_t*) { LockPixels(ctx, ctx.ebp, R32(ctx.esp + 0x20), ctx.ebx); }
+void WriteTextureLevel0(X86Context& ctx, uint8_t*) { LockPixels(ctx, ctx.esi, R32(ctx.esp + 0x28), 0); }
+void WriteTextureMip(X86Context& ctx, uint8_t*) { LockPixels(ctx, ctx.esi, R32(ctx.esp + 0x2C), 0); }
+void WriteCubeSurface(X86Context& ctx, uint8_t*) { LockPixels(ctx, ctx.edi, R32(ctx.esp + 0x38), 0); }
+
 HLE_STDCALL(D3D_BlockOnTime, 2) { return 0; }
 HLE_STDCALL(D3DDevice_BlockOnFence, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -551,10 +574,12 @@ HLE_STDCALL(D3DDevice_IsFencePending, 1) {
 }
 HLE_STDCALL(D3D_SetFence, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    Walk(Dev(kDevPush));
     return g_backend ? g_backend->Fence() : 0;
 }
 HLE_STDCALL(D3D_KickOffAndWaitForIdle, 0) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    Walk(Dev(kDevPush));
     if (g_backend) g_backend->Flush();
     return 0;
 }
@@ -609,26 +634,37 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
 
 // targets and presentation
 
-HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
-    uint32_t rt = a[0] ? a[0] : Dev(kDevRenderTarget);
-    uint32_t zs = a[1];
-    AddRef(ctx, rt);
+namespace {
+void BindTargets(X86Context& ctx, uint32_t rt, uint32_t zs) {
+    Walk(Dev(kDevPush));
     uint32_t old_rt = Dev(kDevRenderTarget);
     uint32_t old_zs = Dev(kDevDepth);
+    if (!rt) rt = old_rt;
+    AddRef(ctx, rt);
+    AddRef(ctx, zs);
     SetDev(kDevRenderTarget, rt);
     SetDev(kDevDepth, zs);
-    AddRef(ctx, zs);
     Release(ctx, old_rt);
     Release(ctx, old_zs);
     g_state.rt = SurfaceOf(rt);
     g_state.zs = SurfaceOf(zs);
     game::rt_tracker::RecordActiveTargets(g_state);
+    if (XDK_CDevice_Flags != xdk::kUnknown && rt == Dev(kDevBackBuffer)) {
+        SetDev(XDK_CDevice_Flags, Dev(XDK_CDevice_Flags) & ~0x100u);
+    }
+}
+}  // namespace
+
+HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    BindTargets(ctx, a[0], a[1]);
+    const uint32_t rt = g_state.rt.header, zs = g_state.zs.header;
     // SetRenderTarget resets the viewport to the whole target
     uint32_t w;
     uint32_t h;
     gpu::SurfaceSize(g_state.rt, w, h);
     g_state.viewport = {0, 0, w, h, 0.0f, 1.0f};
+    StoreViewport();
     {
         static std::unordered_set<uint64_t> s_rt_seen;
         uint32_t zw = 0, zh = 0;
@@ -651,16 +687,13 @@ HLE_STDCALL(D3DDevice_GetBackBuffer2, 1) {
     return s;
 }
 
-HLE_STDCALL(D3DDevice_GetRenderTarget2, 0) {
-    uint32_t s = Dev(kDevRenderTarget);
-    if (s) W32(s, R32(s) + 1);
-    return s;
-}
-
-HLE_STDCALL(D3DDevice_GetDepthStencilSurface2, 0) {
-    uint32_t s = Dev(kDevDepth);
-    if (s) W32(s, R32(s) + 1);
-    return s;
+// The fast variant keeps the current viewport. The two getters stay recompiled
+// so taking the first public reference also retains the parent texture.
+HLE_STDCALL(D3DDevice_SetRenderTargetFast, 2) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    BindTargets(ctx, a[0], a[1]);
+    UpdateViewportConstants();
+    return 0;
 }
 
 namespace {
@@ -715,6 +748,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         LOG_FIRST(16, "d3d: Swap called (present count=%u)", (uint32_t)g_presents.load());
         // the kept display is shown until the title presents its own
         kernel::SetSavedDataAddress(0);
+        Walk(Dev(kDevPush));
         ApplyPendingGamma();
         if (g_backend) {
             g_backend->Present(SurfaceOf(g_buffers[1]));
@@ -1339,7 +1373,7 @@ constexpr uint32_t kUpRing = 4u << 20;
 constexpr uint32_t kUpHalf = kUpRing / 2;
 uint32_t g_up_ring = 0;
 uint32_t g_up_pos = 0;
-uint32_t g_up_header = 0;
+using gpu::g_up_header;
 uint32_t g_up_fence[2] = {};
 
 uint32_t UpVertices(const void* src, uint32_t bytes) {
@@ -1489,6 +1523,56 @@ bool SubmitModTriangles(gpu::State& state, const void* vertices, uint32_t bytes,
 }
 }  // namespace d3d
 
+namespace {
+uint32_t QueueReport(uint32_t address) {
+    const uint32_t index = (address >> 4) & 0xFF;
+    std::lock_guard lock(g_report_lock);
+    auto& slot = g_reports[index];
+    const uint32_t ticket = (slot.ticket + 256) | index;
+    slot = {address, ticket ? ticket : 256};  // zero means no report
+    return slot.ticket;
+}
+
+void ApplyPushMethod(uint32_t method, uint32_t value) {
+    if (method == gpu::kMClearReport) {
+        if (g_backend) g_backend->ClearReport();
+    } else if (method == gpu::kMGetReport) {
+        // The XDK allocates report pages below 16 MiB; bit 24 selects the report type.
+        if (g_backend && (value >> 24) == 1)
+            g_backend->GetReport(QueueReport(mem::VirtualFromPhysical(value & 0xFFFFFF)));
+    } else if (method >> 2 < g_state.simple.size()) {
+        g_state.simple[method >> 2] = CanonicalSimpleValue(method, value);
+        gpu::MarkStateDirty(gpu::kDirtySimple);
+    }
+}
+}  // namespace
+
+void gpu::CompleteVisibilityReport(uint32_t ticket, uint32_t pixels) {
+    std::lock_guard lock(g_report_lock);
+    auto& slot = g_reports[ticket & 0xFF];
+    if (slot.ticket != ticket) return;
+    slot.pixels = pixels;
+    slot.time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Let the recompiled getter return D3DERR_TESTINCOMPLETE or copy out the
+// count and optional timestamp using the title's LTCG calling convention.
+HLE_WRAP(D3DDevice_GetVisibilityTestResult, 3) {
+    std::lock_guard lock(g_lock);
+    Walk(Dev(kDevPush));
+    const uint32_t page = Dev(kReportPages + (a[0] >> 8) * 4);
+    const uint32_t address = page + (a[0] & 0xFF) * 16;
+    if (!page || R32(address + 12) != kReportPending) return;
+    std::lock_guard report_lock(g_report_lock);
+    const auto& slot = g_reports[a[0] & 0xFF];
+    if (slot.address != address || slot.pixels == kReportPending) return;
+    W32(address, uint32_t(slot.time));
+    W32(address + 4, uint32_t(slot.time >> 32));
+    W32(address + 8, slot.pixels);
+    W32(address + 12, 0);
+}
+
 // Begin/End immediate mode. Titles inline Begin and the vertex data calls, so their commands are read from the
 // scratch buffer.
 namespace d3d {
@@ -1621,7 +1705,7 @@ static void DrawPushedPrimitive(uint32_t prim, const std::vector<uint32_t>& vert
     }
 }
 
-// reads the commands pushed since the last call: vertex data between a begin and an end is drawn, the rest is skipped
+// Read scratch commands in order, including visibility tests surrounding draws.
 void Walk(uint32_t end) {
     if (!g_walk || end < g_walk || end > g_scratch_push + g_scratch_size) return;
     static std::vector<uint32_t> inline_vertices;
@@ -1664,10 +1748,7 @@ void Walk(uint32_t end) {
                        (m >= 0x1518 && m < 0x1528)) {
                 ApplyImmediateMethod(m, v);
             } else {
-                if (m >> 2 < g_state.simple.size()) {
-                    g_state.simple[m >> 2] = CanonicalSimpleValue(m, v);
-                    gpu::MarkStateDirty(gpu::kDirtySimple);
-                }
+                ApplyPushMethod(m, v);
             }
         }
     }
@@ -1678,6 +1759,7 @@ void Walk(uint32_t end) {
 
 HLE_STDCALL(D3DDevice_DrawVerticesUP, 4) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    Walk(Dev(kDevPush));
     DrawUp(a[0], a[1], HostPtr(a[2]), a[3]);
     return 0;
 }
@@ -1712,10 +1794,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
             if (m == kMInlineArray) {
                 if (prim) vertices.push_back(v);
             } else if (m != kMBeginEnd) {
-                if (m >> 2 < g_state.simple.size()) {
-                    g_state.simple[m >> 2] = CanonicalSimpleValue(m, v);
-                    gpu::MarkStateDirty(gpu::kDirtySimple);
-                }
+                ApplyPushMethod(m, v);
             } else if (v) {
                 prim = v;
                 vertices.clear();
@@ -1751,50 +1830,4 @@ HLE_STDCALL(D3DDevice_End, 0) {
 void EndImmediate(X86Context&, uint8_t*) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));
-}
-
-// Burnout Revenge calls D3DDevice_SetRenderTargetFast (0x0038DAC0) directly from 0x000501AF
-// with LTCG ABI (pRenderTarget = [esp+4], pZStencil = ebx, ret 4). Without this override, the
-// original XDK routine pushes raw NV2A surface offsets (0x40210/0x40214) that Walk() ignores,
-// leaving g_state.rt/zs stuck on the previous target.
-X86_FUNC(sub_0038DAC0) {
-    (void)base;
-    const uint32_t saved_esp = ctx.esp;
-    uint32_t rt = R32(saved_esp + 4u);
-    const uint32_t zs = ctx.ebx;
-    {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        Walk(Dev(kDevPush));
-        if (!rt) rt = Dev(kDevRenderTarget);
-        const uint32_t old_rt = Dev(kDevRenderTarget);
-        const uint32_t old_zs = Dev(kDevDepth);
-        AddRef(ctx, rt);
-        SetDev(kDevRenderTarget, rt);
-        SetDev(kDevDepth, zs);
-        AddRef(ctx, zs);
-        Release(ctx, old_rt);
-        Release(ctx, old_zs);
-        g_state.rt = SurfaceOf(rt);
-        g_state.zs = SurfaceOf(zs);
-        game::rt_tracker::RecordActiveTargets(g_state);
-        uint32_t rw = 0, rh = 0, zw = 0, zh = 0;
-        gpu::SurfaceSize(g_state.rt, rw, rh);
-        if (zs) gpu::SurfaceSize(g_state.zs, zw, zh);
-        {
-            static std::unordered_set<uint64_t> s_rtf_seen;
-            const uint64_t rk = ((uint64_t(rw) << 48) | (uint64_t(rh) << 32) | (uint64_t(g_state.viewport.w) << 16) |
-                                 g_state.viewport.h) ^ (uint64_t(zw) << 8) ^ zh;
-            if (s_rtf_seen.size() < 24 && s_rtf_seen.insert(rk).second) {
-                LOGI("diag: SetRenderTargetFast rt=%08X(%ux%u) zs=%08X(%ux%u) vp=%u,%u,%ux%u",
-                     rt, rw, rh, zs, zw, zh,
-                     g_state.viewport.x, g_state.viewport.y, g_state.viewport.w, g_state.viewport.h);
-            }
-        }
-        if (kDevBackBuffer != xdk::kUnknown && XDK_CDevice_Flags != xdk::kUnknown &&
-            rt == Dev(kDevBackBuffer)) {
-            SetDev(XDK_CDevice_Flags, Dev(XDK_CDevice_Flags) & ~0x100u);
-        }
-        UpdateViewportConstants();
-    }
-    ctx.esp = saved_esp + 8u;
 }

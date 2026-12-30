@@ -14,7 +14,34 @@ library = "BurnoutRevenge.dll"  # <exe>.dll, which the executable delay loads
 # extra entry points
 [functions]
 
-# functions the host replaces or calls by name, 0 where the image has none
+# Both paths of each inlined Lock2 meet here, including when the XDK lock word was zero.
+[[hook]]
+at = 0x421A8
+call = "LockVertexBufferEDI"
+
+[[hook]]
+at = 0x4CCEE
+call = "LockVertexBufferEBP"
+
+# Lock2DSurface and its three inlined variants, after the XDK layout helper
+# (0x392F20) computes the face/level address and before any rect adjustment.
+[[hook]]
+at = 0x3931A3
+call = "LockSurfacePixels"
+
+[[hook]]
+at = 0x5176C
+call = "WriteTextureLevel0"
+
+[[hook]]
+at = 0x5183C
+call = "WriteTextureMip"
+
+[[hook]]
+at = 0x51A2D
+call = "WriteCubeSurface"
+
+# XDK entry points, including routines that still run their recompiled bodies
 [symbols]
 _CIacos                                              = 0x278024
 _CIasin                                              = 0x2780F0
@@ -72,22 +99,28 @@ crt_sin                                              = 0  # not found
 crt_sqrt                                             = 0  # not found
 crt_tan                                              = 0  # not found
 D3D_BlockOnNonSurfaceResource                        = 0  # not found
-D3D_BlockOnResource                                  = 0  # not found
+D3D_BlockOnResource                                  = 0x3927E0
 D3D_BlockOnTime                                      = 0x392400
 D3D_InitDefaultState                                 = 0x393E10
-D3D_InternalAddRef                                   = 0x38D4C0
+D3D_InternalAddRef                                   = 0  # inlined; 0x38D4C0 increments public references
 D3D_InternalRelease                                  = 0x38D460
 D3D_KickOffAndWaitForIdle                            = 0  # not found
 D3D_MakeRequestedSpace                               = 0x392570
 D3D_SetFence                                         = 0x392120
 D3D_UpdateProjectionViewport                         = 0x396BE0
+D3DCubeTexture_GetCubeMapSurface2                    = 0x392000
+D3DCubeTexture_LockRect                              = 0x392050
 D3DDevice_Begin                                      = 0  # not found
 D3DDevice_BeginPush                                  = 0x3928B0
+D3DDevice_BeginVisibilityTest                        = 0x38EB10
 D3DDevice_BlockOnFence                               = 0  # not found
 D3DDevice_BlockUntilVerticalBlank                    = 0  # not found
 D3DDevice_Clear                                      = 0x38CF40
 D3DDevice_CopyRects                                  = 0x38DC30
 D3DDevice_CreatePixelShader                          = 0  # not found
+D3DDevice_CreateSurface2                             = 0x3906C0
+D3DDevice_CreateTexture2                             = 0x391ED0
+D3DDevice_CreateVertexBuffer2                        = 0x390790
 D3DDevice_CreateVertexShader                         = 0x390010
 D3DDevice_DeletePixelShader                          = 0x38F340
 D3DDevice_DeleteVertexShader                         = 0x390160
@@ -98,13 +131,17 @@ D3DDevice_DrawVerticesUP                             = 0x390950
 D3DDevice_EnableOverlay                              = 0  # not found
 D3DDevice_End                                        = 0x390EF0
 D3DDevice_EndPush                                    = 0x392910
+D3DDevice_EndVisibilityTest                          = 0x38EBB0
 D3DDevice_FlushVertexCache                           = 0  # not found
 D3DDevice_GetBackBuffer                              = 0  # not found
 D3DDevice_GetBackBuffer2                             = 0  # not found
+D3DDevice_GetBackBufferScale                         = 0x391DF0
 D3DDevice_GetDepthStencilSurface                     = 0  # not found
 D3DDevice_GetDepthStencilSurface2                    = 0x38DFA0
+D3DDevice_GetDisplayFieldStatus                      = 0x38EC70
+D3DDevice_GetDisplayMode                             = 0x38D6C0
 D3DDevice_GetProjectionViewportMatrix                = 0  # not found
-D3DDevice_GetRasterStatus                            = 0x38EC70
+D3DDevice_GetRasterStatus                            = 0  # not found
 D3DDevice_GetRenderTarget2                           = 0x38DF60
 D3DDevice_GetTile                                    = 0  # not found
 D3DDevice_GetVertexShaderFunction                    = 0  # not found
@@ -115,7 +152,7 @@ D3DDevice_IsFencePending                             = 0x392890
 D3DDevice_LightEnable                                = 0x38E710
 D3DDevice_LoadVertexShader                           = 0x38FB20
 D3DDevice_LoadVertexShaderProgram                    = 0  # not found
-D3DDevice_MakeSpace                                  = 0  # not found
+D3DDevice_MakeSpace                                  = 0x3926B0
 D3DDevice_PersistDisplay                             = 0  # not found
 D3DDevice_Present                                    = 0  # not found
 D3DDevice_Release                                    = 0x38EAD0
@@ -177,6 +214,7 @@ D3DDevice_SetTextureState_ColorKeyColor              = 0x396250
 D3DDevice_SetTextureState_TexCoordIndex              = 0x396080
 D3DDevice_SetTile                                    = 0x38ECB0
 D3DDevice_SetTransform                               = 0x38DFE0
+D3DDevice_SetVertexData2f                            = 0x390EB0
 D3DDevice_SetVertexShader                            = 0x3902A0
 D3DDevice_SetVertexShaderConstant                    = 0  # not found
 D3DDevice_SetVertexShaderConstant1                   = 0x390410
@@ -187,8 +225,16 @@ D3DDevice_SetVertexShaderInput                       = 0  # not found
 D3DDevice_SetViewport                                = 0x38E100
 D3DDevice_Swap                                       = 0x391D00
 D3DDevice_SwitchTexture                              = 0  # not found
+D3DPalette_Lock2                                     = 0x390870
+D3DResource_AddRef                                   = 0x38D4C0
 D3DResource_BlockUntilNotBusy                        = 0x38D5D0
-D3DResource_IsBusy                                   = 0x3927E0
+D3DResource_GetType                                  = 0x38D550
+D3DResource_IsBusy                                   = 0  # XTLID 0x8006F absent
+D3DResource_Release                                  = 0x38D500
+D3DSurface_GetDesc                                   = 0x390750
+D3DSurface_LockRect                                  = 0x390770
+D3DTexture_GetSurfaceLevel2                          = 0x391F80
+D3DTexture_LockRect                                  = 0x391FD0
 D3DVertexBuffer_Lock2                                = 0x3907E0
 Direct3D_CreateDevice                                = 0x392990
 DirectSoundCreate                                    = 0x337CB0
@@ -328,16 +374,17 @@ XPP_MemoryUnitType          = 0x3A38C8
 # convention: a register (eax ebx ecx edx esi edi ebp) or "stack" for the next stack slot, which the callee pops
 [abi]
 CMiniport_LoadGammaRamp = ["eax", "edx"]
-# TODO: prove exact LTCG argument order for unoverridden GetVisibilityTestResult & SetRenderTargetFast
-# D3DDevice_GetVisibilityTestResult = ["eax", "stack", "edx"]
+D3DDevice_EndVisibilityTest = ["eax"]
+D3DDevice_GetVisibilityTestResult = ["eax", "stack", "edx"]
 D3DDevice_LoadVertexShader = ["eax", "stack"]
 D3DDevice_SelectVertexShader = ["eax", "ebx"]
 D3DDevice_SetFlickerFilter = ["esi"]
 D3DDevice_SetPixelShaderConstant = ["ecx", "stack", "eax"]
-# D3DDevice_SetRenderTargetFast = ["stack", "ebx"]
+D3DDevice_SetRenderTargetFast = ["stack", "ebx"]
 D3DDevice_SetShaderConstantMode = ["eax"]
 D3DDevice_SetTile = ["eax", "ecx"]
-D3DResource_IsBusy = ["ecx"]
+D3DResource_GetType = ["ecx"]
+D3D_BlockOnResource = ["ecx"]
 D3D_BlockOnTime = ["eax", "stack"]
 D3D_InternalRelease = ["esi"]
 Lock2DSurface = ["stack", "stack", "stack", "esi", "eax", "stack"]

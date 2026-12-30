@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "core/log.h"
+#include "d3d/resource.h"
 #include "kernel/kernel.h"
 
 namespace gpu {
@@ -447,8 +448,10 @@ void SurfaceSize(const Surface& s, uint32_t& w, uint32_t& h) {
 }
 
 void MarkDirty(uint32_t res) {
-    if (!res) return;
-    uint32_t data = mem::VirtualFromPhysical(kernel::R32(res + 4));
+    if (res) MarkDataDirty(mem::VirtualFromPhysical(kernel::R32(res + 4)));
+}
+
+void MarkDataDirty(uint32_t data) {
     uint64_t ep = g_epoch.fetch_add(1u, std::memory_order_relaxed) + 1u;
     g_dirty_epochs[DirtySlot(data)].store(ep, std::memory_order_release);
 }

@@ -30,7 +30,9 @@
 - **Filesystem & Storage**: Automatic XDVDFS (`.iso` / `.xiso`) mounting and extracted-folder discovery with case-insensitive Xbox path lookup (`src/kernel/files.cpp`, `native/game_files.cpp`).
 
 ### Bring-Up Status (D3D8LTCG)
-Burnout Revenge uses link-time code generation (`D3D8LTCG`). [config/game.toml](config/game.toml) maps **196 / 290** XDK library functions and **12 / 15** data symbols, including manually verified addresses. Device creation calls the recompiled `D3D_InitDefaultState` at `0x393E10` to initialize transforms, render states, and all four texture stages.
+Burnout Revenge uses link-time code generation (`D3D8LTCG`). [config/game.toml](config/game.toml) maps **214 / 309** listed XDK functions and **12 / 15** data symbols. These counts cover both host implementations and functions that run their recompiled XDK code. Device creation calls `D3D_InitDefaultState` at `0x393E10` to initialize transforms, render states, and all four texture stages.
+
+The recompiled XDK calculates surface, mip level and cube face addresses. The renderer tracks queued use by backing allocation and invalidates cached data on writable locks. Visibility tests use precise Vulkan occlusion queries when supported. Results become available after the frame completes, with sample counts adjusted for render scale and MSAA. Drivers without precise occlusion queries leave the test pending.
 
 ---
 

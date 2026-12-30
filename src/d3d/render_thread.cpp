@@ -21,6 +21,7 @@
 #include "core/diag.h"
 #include "core/log.h"
 #include "d3d/gpu_frame.h"
+#include "d3d/resource.h"
 #include "game/object_logger.h"
 #include "game/city_detail.h"
 #include "gpu/backend.h"
@@ -104,6 +105,7 @@ std::vector<Range> StateRanges() {
         {At(s, &s.simple[kMAlphaTestEnable >> 2]), SimpleBytes(kMAlphaTestEnable, kMDepthOffset), kDirtySimple},
         {At(s, &s.simple[kMPsConstant0 >> 2]), SimpleBytes(kMPsConstant0, kMPsAlphaOutputs - 4), kDirtySimple},
         {At(s, &s.simple[kMPsFinalConstant0 >> 2]), SimpleBytes(kMPsFinalConstant0, kMPsFinalConstant1), kDirtySimple},
+        {At(s, &s.simple[kMCountEnable >> 2]), sizeof(uint32_t), kDirtySimple},
         {At(s, &s.rs), At(s, &s.textures) - At(s, &s.rs), kDirtyRsTss},
         {At(s, &s.index_buffer), At(s, &s.vs) - At(s, &s.index_buffer), kDirtyIndex},
         {At(s, &s.vsc), At(s, &s.rt) - At(s, &s.vsc), kDirtyVsc},
@@ -181,10 +183,14 @@ public:
             if (pal) Use(pal);
         }
         for (const auto& st : s.streams) {
-            if (st.vb) Use(st.vb);
+            if (!st.vb || st.vb == g_up_header) continue;
+            Use(st.vb);
+            // The pool tests Lock with IsFencePending before recycling or swapping
+            // a header. By the time the stream is unbound we may be in a later batch.
+            kernel::W32(st.vb + 8, uint32_t(cur_->id));
         }
-        if (s.rt.header) Use(s.rt.header);
-        if (s.zs.header) Use(s.zs.header);
+        Use(s.rt.header);
+        Use(s.zs.header);
         Written(s.rt);
         if (cur_->cmds.size() >= kBatchCommands) Submit();
         if (perf) g_perf_capture_ns += Ns(t);
@@ -208,8 +214,8 @@ public:
             c.size = count * 16;
         }
         cur_->cmds.push_back(c);
-        if (s.rt.header) Use(s.rt.header);
-        if (s.zs.header) Use(s.zs.header);
+        Use(s.rt.header);
+        Use(s.zs.header);
         if (flags & kClearTarget) Written(s.rt);
         if (perf) g_perf_capture_ns += Ns(t);
     }
@@ -230,8 +236,8 @@ public:
         c.s2 = dst;
         c.s2.header = Header(dst.header);
         cur_->cmds.push_back(c);
-        if (src.header) Use(src.header);
-        if (dst.header) Use(dst.header);
+        Use(src.header);
+        Use(dst.header);
         Written(dst);
         if (perf) g_perf_capture_ns += Ns(t);
     }
@@ -245,7 +251,7 @@ public:
             c.s1 = front;
             c.s1.header = Header(front.header);
             cur_->cmds.push_back(c);
-            if (front.header) Use(front.header);
+            Use(front.header);
             uint64_t id = Submit();
             if (perf) g_perf_capture_ns += Ns(t);
             // the title records one frame while the one before it draws
@@ -259,10 +265,10 @@ public:
 
     void SyncLate(uint32_t data) override {
         if (!inner_->DeliverLate(data)) {
+            if (!written_.contains(data)) return;
             if (diag::Perf()) {
                 LOG_FIRST(16, "render thread: no finished copy of %08X for a NOOVERWRITE lock, reading it back now", data);
             }
-            written_.insert(data);
             ReadBack(data, true);
         }
         Cmd c{Op::RecordLate};
@@ -292,11 +298,11 @@ public:
     bool FencePending(uint32_t fence) override { return fence > done_.load(); }
     void WaitFence(uint32_t fence) override { Wait(fence, WaitFor::Fence, "fence"); }
     bool Busy(uint32_t resource) override {
-        auto it = last_use_.find(resource);
+        auto it = last_use_.find(ResourceData(resource));
         return it != last_use_.end() && it->second > done_.load();
     }
     void WaitResource(uint32_t resource) override {
-        auto it = last_use_.find(resource);
+        auto it = last_use_.find(ResourceData(resource));
         if (it != last_use_.end()) Wait(it->second, WaitFor::Resource, "resource");
     }
 
@@ -330,7 +336,7 @@ private:
         game::objlog::BumpRenderStat(game::objlog::RenderStat::RtReadBack);
         (late ? g_perf_sync_late : g_perf_sync_block)++;
         if (diag::Perf() && logged_.insert(uint64_t(data) << 1 | (late ? 1 : 0)).second) {
-            const char* why = late ? "a NOOVERWRITE lock without a finished copy" : "a lock / BlockOnResource";
+            const char* why = late ? "a NOOVERWRITE lock without a finished copy" : "a surface lock";
             LOGI("render thread: read-back of %08X for %s", data, why);
         }
         Cmd c{Op::Sync};
@@ -514,11 +520,12 @@ private:
         cur_->cmds.push_back(c);
     }
 
-    // resources by guest header: the batch that last read them
+    // Keep the last batch using each allocation, even when headers are swapped.
     void Use(uint32_t header) {
         if (!header) return;
-        Recent<uint64_t>& r = recent_uses_[(header >> 3) & 63];
-        if (r.key != header) r = {header, &last_use_[header]};
+        const uint32_t data = ResourceData(header);
+        Recent<uint64_t>& r = recent_uses_[((data >> 6) ^ (data >> 12)) & 63];
+        if (r.key != data || !r.value) r = {data, &last_use_[data]};
         *r.value = cur_->id;
     }
     void Written(const Surface& s) {

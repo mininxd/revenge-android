@@ -9037,6 +9037,8 @@ loc_0004CCE9:
 	// 0004CCE9 call 0x00392400
 	X86_PUSH32(0x4CCEEu); sub_00392400(ctx, base);
 loc_0004CCEE:
+	X86_SAVE_FLAGS();
+	LockVertexBufferEBP(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 0004CCEE mov edx, [ebp+0x04]
 	{ uint32_t ea = (uint32_t)(ctx.ebp + 0x4u); ctx.edx = (uint32_t)(X86_MEM32(ea)); }
 	// 0004CCF1 mov eax, [edi+0x10]
@@ -19069,6 +19071,8 @@ loc_00051730:
 	{ uint32_t v = (uint32_t)(ctx.esi); X86_PUSH32(v); }
 	// 00051767 call 0x00392F20
 	X86_PUSH32(0x5176Cu); sub_00392F20(ctx, base);
+	X86_SAVE_FLAGS();
+	WriteTextureLevel0(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 0005176C mov ecx, [esp+0x18]
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x18u); ctx.ecx = (uint32_t)(X86_MEM32(ea)); }
 	// 00051770 mov edi, [esp+0x28]
@@ -19213,6 +19217,8 @@ loc_000517F0:
 	{ uint32_t v = (uint32_t)(ctx.esi); X86_PUSH32(v); }
 	// 00051837 call 0x00392F20
 	X86_PUSH32(0x5183Cu); sub_00392F20(ctx, base);
+	X86_SAVE_FLAGS();
+	WriteTextureMip(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 0005183C mov edx, [esp+0x24]
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x24u); ctx.edx = (uint32_t)(X86_MEM32(ea)); }
 	// 00051840 imul edx, [esp+0x20]
@@ -19512,6 +19518,8 @@ loc_00051730:
 	{ uint32_t v = (uint32_t)(ctx.esi); X86_PUSH32(v); }
 	// 00051767 call 0x00392F20
 	X86_PUSH32(0x5176Cu); sub_00392F20(ctx, base);
+	X86_SAVE_FLAGS();
+	WriteTextureLevel0(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 0005176C mov ecx, [esp+0x18]
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x18u); ctx.ecx = (uint32_t)(X86_MEM32(ea)); }
 	// 00051770 mov edi, [esp+0x28]
@@ -19659,6 +19667,8 @@ loc_000517F0:
 	{ uint32_t v = (uint32_t)(ctx.esi); X86_PUSH32(v); }
 	// 00051837 call 0x00392F20
 	X86_PUSH32(0x5183Cu); sub_00392F20(ctx, base);
+	X86_SAVE_FLAGS();
+	WriteTextureMip(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 0005183C mov edx, [esp+0x24]
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x24u); ctx.edx = (uint32_t)(X86_MEM32(ea)); }
 	// 00051840 imul edx, [esp+0x20]
@@ -19995,6 +20005,8 @@ loc_000519C4:
 	{ uint32_t v = (uint32_t)(ctx.edi); X86_PUSH32(v); }
 	// 00051A28 call 0x00392F20
 	X86_PUSH32(0x51A2Du); sub_00392F20(ctx, base);
+	X86_SAVE_FLAGS();
+	WriteCubeSurface(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 00051A2D mov edi, [esp+0x38]
 	{ uint32_t ea = (uint32_t)(ctx.esp + 0x38u); ctx.edi = (uint32_t)(X86_MEM32(ea)); }
 	// 00051A31 or edi, 0xF0000000

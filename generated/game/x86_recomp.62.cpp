@@ -3790,6 +3790,8 @@ loc_0039317A:
 	{ uint32_t v = (uint32_t)(ctx.ebp); X86_PUSH32(v); }
 	// 0039319E call 0x00392F20
 	X86_PUSH32(0x3931A3u); sub_00392F20(ctx, base);
+	X86_SAVE_FLAGS();
+	LockSurfacePixels(ctx, base); cf = ctx.cf; zf = ctx.zf; sf = ctx.sf; of = ctx.of; pf = ctx.pf;
 	// 003931A3 test bl, 0x40
 	{ uint8_t a = (uint8_t)(((uint8_t)ctx.ebx)), b = (uint8_t)(0x40u); uint8_t r = (uint8_t)(a & b); ca = a; cb = b; cf = 0; of = 0; zf = r == 0; sf = (uint32_t)(r >> 7) & 1; pf = X86_PARITY(r); }
 	// 003931A6 mov ecx, [esp+0x20]
