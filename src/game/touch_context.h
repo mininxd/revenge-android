@@ -19,8 +19,6 @@ enum class UiContext : uint8_t {
 // Changing touch layouts must not change the rendering path.
 enum class TouchMode : uint8_t { Loading, Title, Menu, Driving, Movie, LockedMovie };
 void UpdateTouchTelemetry();
-// Requests a bounded read-only EA Apt display-list snapshot on the game thread (for native touch RE).
-void RequestAptUiDump(float nx, float ny);
 
 struct TouchTelemetry {
     struct NavVectorIcon {
@@ -31,9 +29,6 @@ struct TouchTelemetry {
 
     std::atomic<uint8_t> ui_context{static_cast<uint8_t>(UiContext::Gameplay)};
     std::atomic<TouchMode> controls{TouchMode::Loading};
-    std::atomic<bool> apt_dump_pending{false};
-    std::atomic<float> apt_dump_nx{0.0f};
-    std::atomic<float> apt_dump_ny{0.0f};
     std::atomic<uint32_t> up_ring_va{0};
     std::atomic<uint32_t> up_ring_bytes{0};
     std::atomic<bool> in_city_map{false};

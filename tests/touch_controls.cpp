@@ -137,7 +137,7 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> atlas;
     assert(LoadSkin(atlas, width, height));
     assert(atlas.size() == size_t(width) * height);  // 1-byte-per-pixel R8 alpha atlas
-    assert(!defaults.places[Drift].hidden);  // adjustable.cfg default has brake_tap visible
+    assert(defaults.places[Drift].hidden && !defaults.analog && defaults.opacity == 30);
     assert(!defaults.Visible(Crashbreaker, TouchMode::Driving, false));
     assert(!defaults.Visible(Crashbreaker, TouchMode::Driving, true));
     SetSkinReady(true);
@@ -177,7 +177,6 @@ int main(int argc, char** argv) {
     assert(!Poll().buttons && !Poll().analog[0]);
     Finger(SDL_EVENT_FINGER_UP, 5, {screen.x * .5f + 160, screen.y * .5f + 160});
     assert(!Poll().buttons && !Poll().analog[0]);
-    game::UpdateTouchTelemetry();  // exercises bounded Apt UI dump path safely
     Context(TouchMode::Menu, 0x0C, true, true, true);
     Context(TouchMode::Movie, 0x52, true, true, true);
     Finger(SDL_EVENT_FINGER_DOWN, 1, {50, 60});
@@ -190,6 +189,17 @@ int main(int argc, char** argv) {
     Context(TouchMode::Loading, 0x53, false, true);
     assert(Frame().empty());
     Context(TouchMode::Driving, 0x53, false, false);
+    // Default is arrow steering (analog = false): verify mc3dr slide-out releases and slide-back re-presses.
+    Finger(SDL_EVENT_FINGER_DOWN, 6, Center(Left));
+    assert(Poll().lx == -32767);
+    Finger(SDL_EVENT_FINGER_MOTION, 6, {screen.x * .4f, screen.y * .25f});  // slide outside arrows
+    assert(Poll().lx == 0);
+    Finger(SDL_EVENT_FINGER_MOTION, 6, Center(Right));  // slide onto Right
+    assert(Poll().lx == 32767);
+    Finger(SDL_EVENT_FINGER_UP, 6, Center(Right));
+    assert(Poll().lx == 0);
+    // Switch to analog stick for stick tests
+    Tap(Center(Swap));
     // Gas sends RT + A (combo mask)
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
     Finger(SDL_EVENT_FINGER_DOWN, 2, Center(Stick));
@@ -245,7 +255,7 @@ int main(int argc, char** argv) {
     const auto gas_b = defaults.Bounds(Gas, screen);
     const auto drift_b = defaults.Bounds(Drift, screen);
     assert(drift_b.y + drift_b.h <= gas_b.y);
-    Tap(Center(Swap));
+    Tap(Center(Swap));  // back to arrow steering (default)
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Left));
     assert(Poll().lx == -32767);
     Finger(SDL_EVENT_FINGER_MOTION, 1, Center(Right));
@@ -285,6 +295,8 @@ int main(int argc, char** argv) {
     ClearAllInputs();
     Tap(Center(Settings));
     Tap(Center(Camera));
+    ToolTap(Hide);
+    Tap(Center(Drift));
     ToolTap(Hide);
     ToolTap(Save);
     Tap(Center(Camera));

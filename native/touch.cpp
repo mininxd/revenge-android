@@ -68,6 +68,7 @@ struct Finger {
     Tool tool = ToolCount;
     Point offset{};
     float distance = 0, radius = 0;
+    bool arrow_slide = false;  // true for steering/D-pad arrows: release outside, re-press inside
 };
 
 // SDL writes finger state; the game and the XAPI device poller both read it.
@@ -252,6 +253,18 @@ void Move(Finger& f, Point p) {
         }
     }
     if (f.role != Role::Button) return;
+    if (f.arrow_slide) {
+        // Match mc3dr UX: leaving the arrow area immediately releases steering;
+        // sliding back onto the same or opposite arrow immediately re-engages it.
+        const Control next = view.layout.Hit(p, view.screen, view.mode, false);
+        const bool is_arrow = next == Left || next == Right || (next >= Up && next <= DRight);
+        const Control target = is_arrow ? next : Count;
+        if (target != f.button) {
+            if (f.button != Count) pulse[f.button] = 0;
+            f.button = target;
+        }
+        return;
+    }
     if (f.button == Stick) {
         const Rect b = view.layout.Bounds(Stick, view.screen);
         const Point c = b.Center();
@@ -271,12 +284,6 @@ void Move(Finger& f, Point p) {
         const float scaled = (mag - kDeadzone) / (1.f - kDeadzone);
         const float curved = 0.55f * scaled + 0.45f * scaled * scaled;
         view.stick = {(dx / len) * curved, (dy / len) * curved};
-    } else if (f.button == Left || f.button == Right || (f.button >= Up && f.button <= DRight)) {
-        const Control next = view.layout.Hit(p, view.screen, view.mode, false);
-        if (next != f.button && (next == Left || next == Right || (next >= Up && next <= DRight))) {
-            pulse[f.button] = 0;
-            f.button = next;
-        }
     } else if (f.button == Gas || f.button == Boost || f.button == Brake) {
         const Control next = view.layout.Hit(p, view.screen, view.mode, false);
         if (f.button == Gas) {
@@ -337,18 +344,10 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
                 fingers.push_back(f);
                 return;
             }
-            if (current == TouchMode::Menu && !view.layout.hidden) {
-                // No fake D-pad/OK clicks: capture read-only EA Apt display list for real hit-testing.
-                static uint64_t last_dump_ms = 0;
-                if (now - last_dump_ms >= 500) {
-                    last_dump_ms = now;
-                    game::RequestAptUiDump(p.x / view.screen.x, p.y / view.screen.y);
-                }
-                return;
-            }
             return;
         }
         if (f.button == Stick && has_stick) return;
+        f.arrow_slide = f.button == Left || f.button == Right || (f.button >= Up && f.button <= DRight);
         // The XAPI connection poller also calls Poll. Keep brief taps observable
         // for a game frame instead of consuming them on the first host poll.
         if (buttons[f.button].HasInput() && f.button != Drift) pulse[f.button] = now + 40;
@@ -383,7 +382,7 @@ void Release(Finger f, Point p, bool canceled) {
         const Toolbar bar(view.screen, view.toolbar);
         if (f.tool == Opacity) Slide(p.x, bar);
         else if (bar.tools[f.tool].Contains(p)) Activate(f.tool);
-    } else if (f.role == Role::Button && view.layout.Bounds(f.button, view.screen).Contains(p)) {
+    } else if (f.role == Role::Button && f.button != Count && view.layout.Bounds(f.button, view.screen).Contains(p)) {
         if (f.button == Settings) Open();
         else if (f.button == Swap) SwapMode();
     }
@@ -393,7 +392,7 @@ void UpdateHeld(uint64_t now) {
     for (int i = 0; i < Count; ++i) view.held[i] = now < pulse[i];
     view.skip = 0;
     for (const auto& f : fingers) {
-        if (f.role == Role::Button && f.button != Drift) view.held[f.button] = true;
+        if (f.role == Role::Button && f.button != Count && f.button != Drift) view.held[f.button] = true;
         if (f.role == Role::Button && f.chord != Count && f.chord != Drift) view.held[f.chord] = true;
         if (f.role == Role::Skip) view.skip = std::max(view.skip, std::min(1.f, float(now - f.down) / kHoldMs));
     }
