@@ -642,17 +642,40 @@ void PatchTouchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, siz
     if (!n || !buf || !game::Opt().touch_controls) return;
     auto* dst = static_cast<uint8_t*>(buf);
     if (HasFileSuffixI(xbox, "MAINUS.BIN")) {
-        // Hide CarSelect "Camera" label (0x383F3F0C) and Xbox Live "SIGN IN" prompts (0xCC6593B8 / 0x5CDEC958).
+        // Hide CarSelect "Camera" label (0x383F3F0C), Xbox Live "SIGN IN" prompts (0xCC6593B8 / 0x5CDEC958),
+        // and replace Title "Press START to continue" (0x44EAEDBD / 0x62AC023E) with "Tap screen to continue".
         static constexpr uint8_t kCamExp[] = {0x0C, 0x3F, 0x3F, 0x38, 'C', 0, 'a', 0, 'm', 0, 'e', 0, 'r', 0, 'a', 0};
         static constexpr uint8_t kCamRep[] = {0x0C, 0x3F, 0x3F, 0x38, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0};
         static constexpr uint8_t kSiExp[]  = {0xB8, 0x93, 0x65, 0xCC, 'S', 0, 'I', 0, 'G', 0, 'N', 0, ' ', 0, 'I', 0, 'N', 0};
         static constexpr uint8_t kSiRep[]  = {0xB8, 0x93, 0x65, 0xCC, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0};
         static constexpr uint8_t kSiBExp[] = {0x58, 0xC9, 0xDE, 0x5C, '[', 0, 'S', 0, 'I', 0, 'G', 0, 'N', 0, ' ', 0, 'I', 0, 'N', 0, ']', 0};
         static constexpr uint8_t kSiBRep[] = {0x58, 0xC9, 0xDE, 0x5C, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0};
+        static constexpr uint8_t kPs1Exp[] = {
+            0xBD, 0xED, 0xEA, 0x44,
+            'P',0,'r',0,'e',0,'s',0,'s',0,' ',0,'S',0,'T',0,'A',0,'R',0,'T',0,' ',0,
+            't',0,'o',0,' ',0,'c',0,'o',0,'n',0,'t',0,'i',0,'n',0,'u',0,'e',0
+        };
+        static constexpr uint8_t kPs1Rep[] = {
+            0xBD, 0xED, 0xEA, 0x44,
+            'T',0,'a',0,'p',0,' ',0,'s',0,'c',0,'r',0,'e',0,'e',0,'n',0,' ',0,
+            't',0,'o',0,' ',0,'c',0,'o',0,'n',0,'t',0,'i',0,'n',0,'u',0,'e',0,0,0
+        };
+        static constexpr uint8_t kPs2Exp[] = {
+            0x3E, 0x02, 0xAC, 0x62,
+            'P',0,'r',0,'e',0,'s',0,'s',0,' ',0,'S',0,'T',0,'A',0,'R',0,'T',0,' ',0,
+            't',0,'o',0,' ',0,'c',0,'o',0,'n',0,'t',0,'i',0,'n',0,'u',0,'e',0
+        };
+        static constexpr uint8_t kPs2Rep[] = {
+            0x3E, 0x02, 0xAC, 0x62,
+            'T',0,'a',0,'p',0,' ',0,'s',0,'c',0,'r',0,'e',0,'e',0,'n',0,' ',0,
+            't',0,'o',0,' ',0,'c',0,'o',0,'n',0,'t',0,'i',0,'n',0,'u',0,'e',0,0,0
+        };
         static constexpr UiPatch kMainUsPatches[] = {
             {0x27DA0, kCamExp, kCamRep, sizeof(kCamExp)},
             {0x128D8, kSiExp,  kSiRep,  sizeof(kSiExp)},
             {0x2FECC, kSiBExp, kSiBRep, sizeof(kSiBExp)},
+            {0x2AD14, kPs1Exp, kPs1Rep, sizeof(kPs1Exp)},
+            {0x30E3C, kPs2Exp, kPs2Rep, sizeof(kPs2Exp)},
         };
         ApplyUiPatches(xbox, file_pos, dst, n, kMainUsPatches, std::size(kMainUsPatches));
     } else if (HasFileSuffixI(xbox, "FEMAIN.BIN")) {

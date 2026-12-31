@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -116,4 +117,70 @@ X86_FUNC(sub_00397612) {  // CMiniport::WaitForIdle(uint32_t* outStatus) (ret 0x
     const uint32_t out_va = X86_MEM32(ctx.esp + 4u);
     if (out_va) X86_MEM32(out_va) = 0u;
     ctx.esp += 8u;
+}
+
+// Guard EA Apt's movie/icon lookup (sub_0007F9D0) against NULL entries from sub_00082B70.
+// When touch UI blanks an icon prompt (e.g., rstick -> "" -> "icons/XBOX/.swf"), sub_00082B70
+// returns NULL and the original code dereferences [eax + 0x10] (SIGSEGV at 0x100000010).
+X86_EXTERN_FUNC(__imp__sub_0007F9D0);
+X86_EXTERN_FUNC(sub_00082B70);
+X86_EXTERN_FUNC(sub_00248CBC);
+X86_EXTERN_FUNC(sub_00248D0B);
+
+X86_FUNC(sub_0007F9D0) {
+    const uint32_t saved_esp = ctx.esp;
+    const uint32_t name_va = X86_MEM32(saved_esp + 4u);
+    const uint32_t out_va = X86_MEM32(saved_esp + 8u);
+    std::string full;
+    if (name_va) {
+        for (size_t i = 0; i < 256u; ++i) {
+            const uint8_t ch = X86_MEM8(name_va + uint32_t(i));
+            if (!ch) break;
+            full.push_back(char(ch));
+        }
+    }
+    const size_t slash = full.rfind('/');
+    const std::string key = (slash == std::string::npos ? full : full.substr(slash + 1u)).substr(0, 0x31u);
+
+    // Probe sub_00082B70(0x4839A0, key) using a scratch buffer below the current guest stack pointer.
+    const uint32_t saved_eax = ctx.eax, saved_ecx = ctx.ecx, saved_edx = ctx.edx;
+    const uint32_t saved_ebx = ctx.ebx, saved_ebp = ctx.ebp, saved_esi = ctx.esi, saved_edi = ctx.edi;
+    const uint32_t buf_va = saved_esp - 0x40u;
+    std::memset(base + buf_va, 0, 0x40u);
+    std::memcpy(base + buf_va, key.c_str(), key.size());
+    ctx.esp = buf_va;
+    X86_PUSH32(buf_va);
+    X86_PUSH32(0x4839A0u);
+    X86_PUSH32(0u);  // dummy return address (stdcall ret 0x08 adds 12)
+    sub_00082B70(ctx, base);
+    const uint32_t entry = ctx.eax;
+    ctx.esp = saved_esp;
+    ctx.eax = saved_eax; ctx.ecx = saved_ecx; ctx.edx = saved_edx;
+    ctx.ebx = saved_ebx; ctx.ebp = saved_ebp; ctx.esi = saved_esi; ctx.edi = saved_edi;
+
+    if (entry != 0u) {
+        __imp__sub_0007F9D0(ctx, base);
+        return;
+    }
+
+    static std::atomic<int> s_apt_skip_logs{0};
+    if (s_apt_skip_logs.fetch_add(1, std::memory_order_relaxed) < 16) {
+        LOGI("apt: skipped missing icon/movie '%s' (key='%s')", full.c_str(), key.c_str());
+    }
+    if (out_va) {
+        X86_MEM32(out_va + 8u) = 5u;  // Mark loader node done/failed so sub_0024918D cleans it up.
+        ctx.esp = saved_esp;
+        X86_PUSH32(out_va);
+        X86_PUSH32(0u);
+        sub_00248CBC(ctx, base);
+        ctx.esp = saved_esp;
+        if (ctx.eax == 0u) {
+            X86_PUSH32(out_va);
+            X86_PUSH32(0u);
+            sub_00248D0B(ctx, base);
+        }
+    }
+    ctx.eax = saved_eax; ctx.ecx = saved_ecx; ctx.edx = saved_edx;
+    ctx.ebx = saved_ebx; ctx.ebp = saved_ebp; ctx.esi = saved_esi; ctx.edi = saved_edi;
+    ctx.esp = saved_esp + 4u;
 }

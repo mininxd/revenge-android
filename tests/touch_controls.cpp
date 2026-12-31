@@ -146,9 +146,10 @@ int main(int argc, char** argv) {
     assert(Frame().empty());
     Context(TouchMode::Title, 9, true, true);
     const auto title = Frame();
-    assert(title.size() == 2);
+    assert(title.size() == 1);
     assert(std::all_of(title.begin(), title.end(), [](const Quad& q) { return q.mode == 0; }));
-    Tap(Center(Ok));
+    assert(!defaults.Visible(Ok, TouchMode::Title, false));
+    Tap({screen.x / 2, screen.y / 2});
     assert(Poll().buttons == 16 && Poll().analog[0] == 0);
     Context(TouchMode::Menu, 4, true, true);
     assert(Poll().buttons == 0);
