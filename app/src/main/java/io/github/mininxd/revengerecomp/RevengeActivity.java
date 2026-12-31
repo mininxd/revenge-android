@@ -30,14 +30,8 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.CheckBox;
-import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
-import android.widget.Spinner;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
@@ -90,11 +84,6 @@ public class RevengeActivity extends SDLActivity {
     private static native void nativeSetAudioPaused(boolean paused);
     private static native void nativeOnAudioRouteChanged();
     private static native void nativeOnTrimMemory(int level);
-    private static native int[] nativeGetGraphicsSettings();
-    private static native void nativeApplyGraphicsSettings(
-            int renderPercent, int fpsCap, boolean vsync, int aniso,
-            int presentMode, int displayLogs, boolean touchControls);
-    private static native void nativeSetGraphicsSettingsOpen(boolean open);
     public static native void nativeSetDriverPaths(String filesDir, String cacheDir, String nativeLibDir);
     public static native void nativeOnCustomDriverImported(
             boolean ok, String driverDir, String sourceDir, String libraryName,
@@ -704,124 +693,6 @@ public class RevengeActivity extends SDLActivity {
             }
             dialog = null;
         }
-    }
-
-    // Called from native/update.cpp when selecting GRAPHICS (former Xbox Live slot) in Main Menu.
-    public void openGraphicsSettings() {
-        runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            int[] cur;
-            try {
-                cur = nativeGetGraphicsSettings();
-            } catch (Throwable t) {
-                Log.w(TAG, "nativeGetGraphicsSettings failed", t);
-                return;
-            }
-            if (cur == null || cur.length < 7) return;
-
-            dismissDialog();
-            nativeSetGraphicsSettingsOpen(true);
-
-            final float d = getResources().getDisplayMetrics().density;
-            final int padH = Math.round(20 * d);
-            final int padV = Math.round(8 * d);
-
-            LinearLayout root = new LinearLayout(this);
-            root.setOrientation(LinearLayout.VERTICAL);
-            root.setPadding(padH, padV, padH, padV);
-
-            final int[] scaleVals = {30, 50, 60, 75, 100, 125, 150, 175, 200};
-            final String[] scaleLabels = {"30%", "50%", "60%", "75%", "100%", "125%", "150%", "175%", "200%"};
-            Spinner scaleSpinner = addSpinnerRow(root, "Render Scale", scaleLabels, indexOfNearest(scaleVals, cur[0]));
-
-            final int[] fpsVals = {30, 60, 90, 120, 1, 0};
-            final String[] fpsLabels = {"30 FPS", "60 FPS", "90 FPS", "120 FPS", "Display Refresh", "Unlimited"};
-            Spinner fpsSpinner = addSpinnerRow(root, "FPS Cap", fpsLabels, indexOfExact(fpsVals, cur[1], 1));
-
-            final int[] anisoVals = {0, 2, 4, 8, 16};
-            final String[] anisoLabels = {"Off", "2x", "4x", "8x", "16x"};
-            Spinner anisoSpinner = addSpinnerRow(root, "Anisotropic Filtering", anisoLabels, indexOfExact(anisoVals, cur[3], 0));
-
-            final int savedPresentMode = cur[4];
-            final boolean savedTouchControls = cur[6] != 0;
-
-            final String[] logsLabels = {"Off", "Compact", "Full", "Debug"};
-            int logsIdx = Math.max(0, Math.min(cur[5], logsLabels.length - 1));
-            Spinner logsSpinner = addSpinnerRow(root, "Display Logs", logsLabels, logsIdx);
-
-            CheckBox vsyncBox = new CheckBox(this);
-            vsyncBox.setText("VSync");
-            vsyncBox.setChecked(cur[2] != 0);
-            root.addView(vsyncBox);
-
-            ScrollView scroll = new ScrollView(this);
-            scroll.addView(root);
-
-            AlertDialog dlg = new AlertDialog.Builder(this)
-                    .setTitle("Graphics Settings")
-                    .setView(scroll)
-                    .setPositiveButton("Save", (di, w) -> {
-                        try {
-                            nativeApplyGraphicsSettings(
-                                    scaleVals[scaleSpinner.getSelectedItemPosition()],
-                                    fpsVals[fpsSpinner.getSelectedItemPosition()],
-                                    vsyncBox.isChecked(),
-                                    anisoVals[anisoSpinner.getSelectedItemPosition()],
-                                    savedPresentMode,
-                                    logsSpinner.getSelectedItemPosition(),
-                                    savedTouchControls);
-                            Toast.makeText(this, "Graphics settings saved", Toast.LENGTH_SHORT).show();
-                        } catch (Throwable t) {
-                            Log.w(TAG, "nativeApplyGraphicsSettings failed", t);
-                        }
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .setOnDismissListener(di -> {
-                        try {
-                            nativeSetGraphicsSettingsOpen(false);
-                        } catch (Throwable ignored) {
-                        }
-                        if (dialog == di) dialog = null;
-                        hideSystemUi();
-                    })
-                    .create();
-            dialog = dlg;
-            dlg.show();
-        });
-    }
-
-    private Spinner addSpinnerRow(LinearLayout parent, String label, String[] options, int selected) {
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setPadding(0, Math.round(8 * getResources().getDisplayMetrics().density), 0, Math.round(2 * getResources().getDisplayMetrics().density));
-        parent.addView(tv);
-
-        Spinner sp = new Spinner(this);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, options);
-        sp.setAdapter(adapter);
-        sp.setSelection(Math.max(0, Math.min(selected, options.length - 1)));
-        parent.addView(sp);
-        return sp;
-    }
-
-    private static int indexOfExact(int[] vals, int target, int fallback) {
-        for (int i = 0; i < vals.length; i++) {
-            if (vals[i] == target) return i;
-        }
-        return fallback;
-    }
-
-    private static int indexOfNearest(int[] vals, int target) {
-        int best = 0;
-        int bestDiff = Math.abs(vals[0] - target);
-        for (int i = 1; i < vals.length; i++) {
-            int diff = Math.abs(vals[i] - target);
-            if (diff < bestDiff) {
-                bestDiff = diff;
-                best = i;
-            }
-        }
-        return best;
     }
 
     @Override

@@ -731,6 +731,12 @@ void RotateBuffers() {
 HLE_STDCALL(D3DDevice_Swap, 1) {
     surface_sync::RegisterGameThread();
     game::WaitWhileUnfocused();
+    if (app::graphics::SavePending()) {
+        // The renderer reads the live settings while processing the previous frame.
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        if (g_backend) g_backend->Flush();
+    }
+    app::graphics::EndFrame();
     if (game::Opt().touch_controls) game::UpdateTouchTelemetry();
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
@@ -780,7 +786,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         default: guest_cap = 60u; break;
     }
     const uint32_t user_cap = app::Get().fps_cap;
-    const uint32_t eff_cap = (user_cap >= 30u && user_cap != app::kFpsCapRefresh)
+    const uint32_t eff_cap = (user_cap >= 30u && user_cap != app::graphics::kFpsCapRefresh)
                                  ? std::min(user_cap, guest_cap)
                                  : guest_cap;
     static std::atomic<uint32_t> s_last_pi{0xFFFFFFFFu};

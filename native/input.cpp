@@ -126,11 +126,14 @@ struct Loose {
 };
 std::unordered_map<int, Loose> g_loose;
 
-// Keep physical buttons held across the editor from activating the menu on close.
-std::atomic<bool> g_overlay_latch_armed{false};
+// Any player can pause. Don't let a held Save or Cancel reach the underlying menu.
+struct OverlayLatch {
+    std::atomic<bool> armed{false};
+    uint16_t buttons = 0;
+    bool analog[8] = {};
+};
+OverlayLatch g_overlay_latches[4];
 std::atomic<uint64_t> g_overlay_close_grace_until_ms{0};
-uint16_t g_suppress_buttons = 0;
-bool g_suppress_analog[8] = {};
 
 uint64_t InputNowMs() {
     auto since = std::chrono::steady_clock::now().time_since_epoch();
@@ -311,7 +314,7 @@ void NotifyOverlayClosed() {
         g_loose.clear();
     }
     g_overlay_close_grace_until_ms.store(InputNowMs() + 240u, std::memory_order_relaxed);
-    g_overlay_latch_armed.store(true, std::memory_order_release);
+    for (auto& latch : g_overlay_latches) latch.armed.store(true, std::memory_order_release);
 }
 
 Pad Poll(int port) {
@@ -322,27 +325,21 @@ Pad Poll(int port) {
     }
     if (port == 0) MergeLoose(p);
     ShapeSticks(p);
-    if (port == 0) {
+    if (port >= 0 && port < 4) {
         // XInputGetState and the SDK's background device checks can poll concurrently.
         std::lock_guard lock(g_lock);
-        if (g_overlay_latch_armed.exchange(false, std::memory_order_acq_rel)) {
-            g_suppress_buttons |= p.buttons;
+        auto& latch = g_overlay_latches[port];
+        if (latch.armed.exchange(false, std::memory_order_acq_rel)) {
+            latch.buttons |= p.buttons;
             for (int i = 0; i < 8; ++i) {
-                if (p.analog[i] > 0x40) g_suppress_analog[i] = true;
+                if (p.analog[i] > 0x40) latch.analog[i] = true;
             }
         }
-        if (g_suppress_buttons != 0u) {
-            g_suppress_buttons &= p.buttons;
-            p.buttons &= static_cast<uint16_t>(~g_suppress_buttons);
-        }
+        latch.buttons &= p.buttons;
+        p.buttons &= static_cast<uint16_t>(~latch.buttons);
         for (int i = 0; i < 8; ++i) {
-            if (g_suppress_analog[i]) {
-                if (p.analog[i] <= 0x40) {
-                    g_suppress_analog[i] = false;
-                } else {
-                    p.analog[i] = 0;
-                }
-            }
+            if (p.analog[i] <= 0x40) latch.analog[i] = false;
+            if (latch.analog[i]) p.analog[i] = 0;
         }
         if (InputNowMs() < g_overlay_close_grace_until_ms.load(std::memory_order_relaxed)) {
             p.analog[0] = p.analog[1] = 0;

@@ -19,7 +19,7 @@
 namespace touch {
 namespace {
 
-constexpr int kWidth = 1536, kHeight = 1024, kFontTop = 800, kFontSize = 54;
+constexpr int kWidth = 1536, kHeight = 1024, kFontTop = 816, kFontSize = 54;
 constexpr int kThumb = Count;
 std::array<Rect, Count + 1> icons{};
 stbtt_bakedchar font[95]{};

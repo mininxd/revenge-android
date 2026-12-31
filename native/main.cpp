@@ -27,6 +27,7 @@
 #include "app/app.h"
 #include "audio/output.h"
 #include "build_info.h"
+#include "common/graphics_menu.h"
 #include "common/options.h"
 #include "core/input.h"
 #include "core/log.h"
@@ -656,10 +657,20 @@ void Load() {
     if (kGame.load) kGame.load(&t);
 }
 
-void Save() {
-    std::ofstream f(File());
+bool TrySaveSettings() {
+    const auto path = File();
+    auto tmp = path;
+    tmp += ".tmp";
+    std::ofstream f(tmp);
     f << Table() << "\n";
+    f.close();
+    if (f && std::rename(tmp.c_str(), path.c_str()) == 0) return true;
+    std::remove(tmp.c_str());
+    LOGW("settings: could not save %s", path.c_str());
+    return false;
 }
+
+void Save() { TrySaveSettings(); }
 
 void LogSettings() {
     std::ostringstream text;

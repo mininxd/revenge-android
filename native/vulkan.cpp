@@ -7873,7 +7873,7 @@ void VulkanBackend::UpdateWindowFrameRate() {
     const float display_hz = host::DisplayRefreshHz();
     float want_hz = 60.0f;
     bool fixed = true;
-    if (cap == app::kFpsCapRefresh) {
+    if (cap == app::graphics::kFpsCapRefresh) {
         want_hz = (display_hz > 1.0f) ? display_hz : 60.0f;
     } else if (cap > 0u) {
         want_hz = float(cap);
@@ -8458,7 +8458,8 @@ void VulkanBackend::UploadGammaRamp() {
 }
 
 void VulkanBackend::UploadSkin() {
-    if (skin_tried_ || !game::Opt().touch_controls) return;
+    // Display Logs uses the same font atlas, including for controller-only players.
+    if (skin_tried_ || (!game::Opt().touch_controls && !game::Opt().display_logs)) return;
     skin_tried_ = true;
     touch::SetSkinReady(false);
     std::vector<uint8_t> alpha;
@@ -8958,7 +8959,7 @@ void VulkanBackend::Present(const Surface& front) {
             if (vk_perf::ShouldUseDesiredPresentTime(display_timing_ok_, vsync_, cap, present_mode_)) {
                 pt.presentID = ++present_id_;
                 uint32_t eff_cap = cap;
-                if (cap == app::kFpsCapRefresh) {
+                if (cap == app::graphics::kFpsCapRefresh) {
                     const uint32_t hz = uint32_t(std::lround(host::DisplayRefreshHz()));
                     eff_cap = (hz > 33u) ? (hz - 3u) : 60u;
                 }

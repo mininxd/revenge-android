@@ -15,5 +15,6 @@ fi
 "${CXX:-c++}" -std=c++20 -O1 -pthread -include native/compat/crt.h \
     -Inative/compat -I"$sdk/harness/compat" -Inative -Isrc -I"$sdk/runtime" -Igenerated/game \
     -I"$sdl/include" -I"$luna/include" tests/touch_controls.cpp src/game/touch_context.cpp \
+    src/common/graphics_menu.cpp src/game/graphics_menu.cpp \
     native/touch.cpp native/touch_layout.cpp native/touch_overlay.cpp "$lib" -o "$out/test"
 "$out/test" "$out"

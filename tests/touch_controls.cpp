@@ -9,9 +9,11 @@
 #include <vector>
 
 #include "app/app.h"
+#include "common/graphics_menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
+#include "cpu/x86_ops.h"
 #include "host.h"
 #include "kernel/kernel.h"
 #include "touch_layout.h"
@@ -25,11 +27,48 @@ static std::vector<uint8_t> memory(0x600000);
 static Point screen{1920, 1080};
 static Layout defaults;
 static int closed;
+static bool save_ok = true;
+static int saves;
+static std::vector<std::u16string> labels;
 
 uint8_t* kernel::g_base = memory.data();
 uint8_t* mem::Base() { return kernel::g_base; }
 bool mem::IsCommitted(uint32_t va) { return va < memory.size(); }
 fs::path app::ExeDir() { return temp; }
+app::Mode app::Output() { return {uint32_t(screen.x), uint32_t(screen.y)}; }
+#if __has_include("app/game_info.h")
+app::Renderer app::DefaultRenderer() { return Renderer::Vulkan; }
+#endif
+app::Settings& app::Get() {
+    static Settings s;
+    return s;
+}
+bool app::TrySaveSettings() {
+    if (save_ok) ++saves;
+    return save_ok;
+}
+
+// Exercise the real stage hook with the game's drawing calls replaced by recorders.
+X86_EXTERN_FUNC(sub_00246C15);
+X86_FUNC(__imp__sub_00246C15) {
+    ctx.eax = 123;
+    ctx.esp += 4;
+}
+X86_FUNC(sub_001CAD80) {
+    const auto count = X86_MEM16(X86_MEM32(ctx.esp + 4) + 4);
+    assert(count == 3 || count == 6);
+    ctx.esp += 12;
+}
+X86_FUNC(sub_001CB850) {
+    ctx.xmm[0].f[0] = float(std::char_traits<char16_t>::length(X86_PTR(char16_t, ctx.edx))) * .55f;
+    ctx.esp += 4;
+}
+X86_FUNC(sub_001CAF70) {
+    const auto run = X86_MEM32(ctx.esp + 4);
+    labels.emplace_back(X86_PTR(char16_t, X86_MEM32(run + 0x10)));
+    ctx.eax = 0;
+    ctx.esp += 16;
+}
 void logx::Write(Level, const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -152,6 +191,96 @@ static void CheckLayouts() {
             }
         }
     }
+}
+
+static void CheckGraphics() {
+    namespace gfx = app::graphics;
+    auto& settings = app::Get();
+    auto& options = game::Opt();
+    settings.render_percent = 50;
+    settings.fps_cap = 60;
+    settings.vsync = false;
+    settings.aniso = 0;
+    options.display_logs = 0;
+    options.present_mode = 2;
+    kernel::W32(0x46D408, 0x10000);
+    kernel::W32(0x472770, 0x20000);
+    kernel::W32(0x472774, 0x21000);
+    kernel::W32(0x4EA7C4, 640);
+    kernel::W32(0x4EA7C8, 480);
+    auto stage = [] {
+        labels.clear();
+        X86Context ctx{};
+        ctx.esp = 0x40000;
+        sub_00246C15(ctx, memory.data());
+        assert(ctx.esp == 0x40004 && ctx.eax == 123);
+        gfx::EndFrame();
+    };
+    auto has = [](const char16_t* text) { return std::find(labels.begin(), labels.end(), text) != labels.end(); };
+    auto pad = [](int port, int button) {
+        input::Pad p{.connected = true};
+        if (button >= 0) p.analog[button] = 255;
+        gfx::FilterPad(port, p);
+        assert(p.connected && (button < 0 || !p.analog[button]));
+    };
+    Context(TouchMode::Menu, 4, true, true);
+    kernel::W32(0x5D817C, 0x5D8FA0);
+    app::OpenGraphicsSettings();
+    pad(0, 0);  // held A from main menu must not immediately save
+    stage();
+    assert(app::MenuOpen() && has(u"GRAPHICS SETTINGS") && has(u"50%") && saves == 0);
+    Key(SDL_SCANCODE_RIGHT);
+    Key(SDL_SCANCODE_TAB);
+    Key(SDL_SCANCODE_LEFT);
+    stage();
+    assert(has(u"60%") && has(u"30 FPS") && settings.render_percent == 50);
+    Key(SDL_SCANCODE_ESCAPE);
+    stage();
+    assert(!app::MenuOpen() && settings.fps_cap == 60 && saves == 0);
+
+    kernel::W32(0x5D817C, 0x5D8C78);
+    kernel::W32(0x5D8C9C, 1);
+    for (auto id : {0x1D, 0x1E, 0x1F}) {
+        Context(TouchMode::Menu, id, false, true, false, true);
+        stage();
+        assert(gfx::ShortcutVisible() && has(u"Y"));
+    }
+    pad(0, -1);
+    pad(0, 3);
+    stage();
+    assert(app::MenuOpen() && !options.touch_controls);
+    pad(0, -1);
+    pad(0, 1);
+    stage();
+    assert(gfx::ShortcutVisible() && !app::MenuOpen());
+    options.touch_controls = true;
+    auto tap_stage = [](float x, float y) { Tap({x * screen.x / 640, y * screen.y / 480}); };
+    tap_stage(320, 426);
+    stage();
+    assert(app::MenuOpen() && Frame().empty());
+    for (int i = 0; i < gfx::Count; ++i) tap_stage(gfx::kValueX + gfx::kArrowSpace, gfx::RowBox(i).y + 30);
+    stage();
+    assert(has(u"60%") && has(u"90 FPS") && has(u"ON") && has(u"2X") && has(u"COMPACT"));
+    save_ok = false;
+    tap_stage(510, 440);
+    stage();
+    stage();
+    assert(app::MenuOpen() && settings.fps_cap == 60 && options.display_logs == 0 && saves == 0);
+    assert(std::any_of(labels.begin(), labels.end(), [](const auto& s) { return s.starts_with(u"CANNOT SAVE"); }));
+    save_ok = true;
+    pad(0, -1);
+    pad(0, 0);
+    stage();
+    assert(gfx::ShortcutVisible() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 90);
+    assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
+    assert(options.touch_controls && options.present_mode == 2 && options.dynamic_target_fps == 90);
+    kernel::W32(0x5D8C9C, 2);  // restart confirmation
+    stage();
+    assert(!gfx::ShortcutVisible() && labels.empty());
+    kernel::W32(0x5D8C9C, 1);
+    Context(TouchMode::Menu, 0x19, false, true);
+    stage();
+    assert(!gfx::ShortcutVisible() && labels.empty());
 }
 
 int main(int argc, char** argv) {
@@ -386,6 +515,7 @@ int main(int argc, char** argv) {
     ClearAllInputs();
     game::Opt().touch_controls = false;
     assert(Frame().empty());
-    std::puts("PASS: touch atlas, screen selection, menu, XMV, driving, controller handoff and layout editor");
+    CheckGraphics();
+    std::puts("PASS: touch atlas, screen selection, menus, graphics settings, XMV, driving, controller handoff and layout editor");
     return 0;
 }

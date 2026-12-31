@@ -99,7 +99,6 @@ void OpenAdvancedOptions();
 void CloseAdvancedOptions();
 bool IsAdvancedOptionsOpen();
 void OpenAdvancedOptionsActivity();
-void OpenGraphicsSettings();
 void PickCustomDriverZip();
 void RestartAppForDriver();
 void ShowModMessageDialog(const std::string& title, const std::string& message);
@@ -146,6 +145,7 @@ void Apply(int port, input::Pad& pad);
 void BuildOverlay(std::vector<Quad>& out, float screen_w, float screen_h);
 // any touch on the screen active / fading in
 bool Shown();
+bool Editing();
 // the view turns as the mouse turns it, in mouse counts, while the game is in play
 void AddLook(float dx, float dy);
 bool LookActive();  // in play, in front, no menu or panel up

@@ -101,20 +101,32 @@ bool HudShown() {
 
 }  // namespace game
 
-// Apt GetLocalisedString passes the key in EDI and a 64-byte UTF-8 output buffer on the stack.
-// Match FEONLINE regardless of transient pending/screen ID so MainMenu always renders GRAPHICS SETTINGS.
-X86_EXTERN_FUNC(__imp__sub_00097200);
-X86_FUNC(sub_00097200) {
-    if (ctx.edi) {
+// Static Apt fields keep the UTF-16 pointer for the life of the movie.
+template <size_t N>
+static uint32_t StoreMenuLabel(uint8_t* base, const char16_t (&label)[N]) {
+    const auto va = mem::AllocSystem(sizeof(label));
+    if (va) std::memcpy(base + va, label, sizeof(label));
+    return va;
+}
+
+// Static text fields (0x7E8D5) and scripted GetLocalisedString (0x97213) resolve keys here.
+X86_EXTERN_FUNC(__imp__sub_000169A0);
+X86_FUNC(sub_000169A0) {
+    const uint32_t caller = X86_MEM32(ctx.esp);
+    if (ctx.edi && (caller == 0x7E8DA || caller == 0x97218)) {
+        uint32_t text = 0;
         const char* key = X86_PTR(const char, ctx.edi);
         if (strcasecmp(key[0] == '$' ? key + 1 : key, "FEONLINE") == 0) {
-            constexpr char label[] = "GRAPHICS SETTINGS";
-            std::memcpy(base + X86_MEM32(ctx.esp + 4), label, sizeof(label));
+            static const auto label = StoreMenuLabel(base, u"GRAPHICS SETTINGS");
+            text = label;
+        }
+        if (text) {
+            ctx.eax = text;
             ctx.esp += 8;  // ret 4
             return;
         }
     }
-    __imp__sub_00097200(ctx, base);
+    __imp__sub_000169A0(ctx, base);
 }
 
 // MainMenu::SelectedOption(2) normally transitions to Xbox Live at 0x925E8.
