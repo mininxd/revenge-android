@@ -679,36 +679,13 @@ void PatchTouchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, siz
         };
         ApplyUiPatches(xbox, file_pos, dst, n, kMainUsPatches, std::size(kMainUsPatches));
     } else if (HasFileSuffixI(xbox, "FEMAIN.BIN")) {
-        // Hide CarSelect "$FECAMERA" labels & "rstick" (R) icon prompts, and hide/disable MainMenu btnOnline ($FEONLINE).
+        // Hide CarSelect "$FECAMERA" labels and "rstick" (R) icon prompts, and clear MainMenu btnOnline sub-label.
         static constexpr uint8_t kFeCamExp[] = {'$', 'F', 'E', 'C', 'A', 'M', 'E', 'R', 'A', 0};
         static constexpr uint8_t kFeCamRep[] = {0,   'F', 'E', 'C', 'A', 'M', 'E', 'R', 'A', 0};
         static constexpr uint8_t kRsExp[]    = {'r', 's', 't', 'i', 'c', 'k', 0};
         static constexpr uint8_t kRsRep[]    = {0,   's', 't', 'i', 'c', 'k', 0};
-        // Apt constant file at 0x1BFB80, entries [50..59] for btnOnline: m_bEnabled (0x1BFD38) & m_bVisible (0x1BFD78).
-        static constexpr uint8_t kOnlineExp[] = {
-            1, 0, 0, 0, 0x48, 0x4A, 0, 0,  // [50] m_bEnabled
-            5, 0, 0, 0, 1,    0,    0, 0,  // [51] true
-            1, 0, 0, 0, 0x54, 0x4A, 0, 0,  // [52] m_refFM
-            1, 0, 0, 0, 0x5C, 0x4A, 0, 0,  // [53] _root.gFM
-            1, 0, 0, 0, 0x68, 0x4A, 0, 0,  // [54] m_initiallySelected
-            5, 0, 0, 0, 0,    0,    0, 0,  // [55] false
-            1, 0, 0, 0, 0x7C, 0x4A, 0, 0,  // [56] m_tabIndex
-            7, 0, 0, 0, 2,    0,    0, 0,  // [57] 2
-            1, 0, 0, 0, 0x88, 0x4A, 0, 0,  // [58] m_bVisible
-            5, 0, 0, 0, 1,    0,    0, 0,  // [59] true
-        };
-        static constexpr uint8_t kOnlineRep[] = {
-            1, 0, 0, 0, 0x48, 0x4A, 0, 0,  // [50] m_bEnabled
-            5, 0, 0, 0, 0,    0,    0, 0,  // [51] false
-            1, 0, 0, 0, 0x54, 0x4A, 0, 0,  // [52] m_refFM
-            1, 0, 0, 0, 0x5C, 0x4A, 0, 0,  // [53] _root.gFM
-            1, 0, 0, 0, 0x68, 0x4A, 0, 0,  // [54] m_initiallySelected
-            5, 0, 0, 0, 0,    0,    0, 0,  // [55] false
-            1, 0, 0, 0, 0x7C, 0x4A, 0, 0,  // [56] m_tabIndex
-            7, 0, 0, 0, 2,    0,    0, 0,  // [57] 2
-            1, 0, 0, 0, 0x88, 0x4A, 0, 0,  // [58] m_bVisible
-            5, 0, 0, 0, 0,    0,    0, 0,  // [59] false
-        };
+        static constexpr uint8_t kOnSubExp[] = {'$', 'F', 'E', '2', 'T', 'O', '6', 'P', 'L', 'A', 'Y', 'E', 'R', 'S', 0};
+        static constexpr uint8_t kOnSubRep[] = {0,   'F', 'E', '2', 'T', 'O', '6', 'P', 'L', 'A', 'Y', 'E', 'R', 'S', 0};
         static constexpr UiPatch kFeMainPatches[] = {
             {0x39CD64, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
             {0x39CDEC, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
@@ -718,7 +695,7 @@ void PatchTouchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, siz
             {0x39CE18, kRsExp,     kRsRep,     sizeof(kRsExp)},
             {0x39CE78, kRsExp,     kRsRep,     sizeof(kRsExp)},
             {0x39CEC8, kRsExp,     kRsRep,     sizeof(kRsExp)},
-            {0x1BFD30, kOnlineExp, kOnlineRep, sizeof(kOnlineExp)},
+            {0x1C45B8, kOnSubExp,  kOnSubRep,  sizeof(kOnSubExp)},
         };
         ApplyUiPatches(xbox, file_pos, dst, n, kFeMainPatches, std::size(kFeMainPatches));
     }

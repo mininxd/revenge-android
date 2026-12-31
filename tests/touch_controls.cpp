@@ -256,6 +256,29 @@ int main(int argc, char** argv) {
     const auto gas_b = defaults.Bounds(Gas, screen);
     const auto drift_b = defaults.Bounds(Drift, screen);
     assert(drift_b.y + drift_b.h <= gas_b.y);
+    // mc3dr-style swipe-up Auto-Gas: lock on release, cancel via lock circle, Gas tap, or 200ms Brake
+    const AutoGasTarget ag = ComputeAutoGasTarget(defaults, screen);
+    Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
+    Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
+    assert(Poll().analog[7] == 255);  // Gas (RT) held while dragging up
+    Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
+    now += 64;
+    assert(Poll().analog[7] == 255);  // Auto-Gas stays locked with no fingers down
+    Tap({ag.cx, ag.cy});
+    now += 64;
+    assert(Poll().analog[7] == 0);    // Tapping lock circle cancels Auto-Gas
+    Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
+    Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
+    Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
+    now += 64;
+    assert(Poll().analog[7] == 255);
+    Finger(SDL_EVENT_FINGER_DOWN, 2, Center(Brake));
+    assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);
+    now += 220;
+    assert(Poll().analog[6] == 255);
+    Finger(SDL_EVENT_FINGER_UP, 2, Center(Brake));
+    now += 64;
+    assert(Poll().analog[7] == 0);    // Holding Brake >=200ms cancels Auto-Gas
     Tap(Center(Swap));  // back to arrow steering (default)
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Left));
     assert(Poll().lx == -32767);

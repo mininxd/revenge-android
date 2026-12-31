@@ -154,4 +154,20 @@ Toolbar::Toolbar(Point screen, Point position) {
     tools[Save] = rect(328.f, 90.f, 126.f);
 }
 
+AutoGasTarget ComputeAutoGasTarget(const Layout& layout, Point screen) {
+    AutoGasTarget t{};
+    const Rect g = layout.Bounds(Gas, screen);
+    t.gx0 = g.x;
+    t.gy0 = g.y;
+    t.gx1 = g.x + g.w;
+    t.gy1 = g.y + g.h;
+    const float s = std::max(0.5f, std::min(screen.x / 820.f, screen.y / 375.f));
+    t.r = std::clamp(0.055f * screen.y, 22.f * s, 64.f * s);
+    t.cx = g.x + g.w * 0.5f;
+    const float min_cy = t.r + 10.f * s;
+    const float max_cy = std::max(min_cy, t.gy0 - t.r * 1.15f);
+    t.cy = std::clamp(t.gy0 - 0.147f * screen.y, min_cy, max_cy);
+    return t;
+}
+
 }  // namespace touch

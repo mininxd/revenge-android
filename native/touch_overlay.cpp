@@ -36,6 +36,13 @@ void Panel(std::vector<Quad>& out, Rect b, float radius, float fill, float alpha
                    radius, border, edge, edge, edge, edge_alpha, 1});
 }
 
+void ColorPanel(std::vector<Quad>& out, Rect b, float radius,
+                float r, float g, float bl, float alpha,
+                float border = 0, float er = 1, float eg = 1, float eb = 1, float edge_alpha = 1) {
+    out.push_back({b.x, b.y, b.x + b.w, b.y + b.h, 0, 0, 0, 0, r, g, bl, alpha,
+                   radius, border, er, eg, eb, edge_alpha, 1});
+}
+
 void Text(std::vector<Quad>& out, Point center, float height, std::string_view label,
           float alpha = 1, float tint = 1) {
     const float scale = height / kFontSize;
@@ -233,6 +240,48 @@ void Draw(const View& v, std::vector<Quad>& out) {
             Text(out, b.Center(), b.h * (id == Track ? .36f : .67f), buttons[i].label, opacity);
         }
         if (hidden) Text(out, {b.Center().x, b.y + b.h - .06f * b.h}, .18f * b.h, "Hidden");
+    }
+    if (!v.editing && v.mode == TouchMode::Driving && v.layout.Visible(Gas, v.mode, false) &&
+        (v.gas_drag_up || v.auto_gas)) {
+        const AutoGasTarget ag = ComputeAutoGasTarget(v.layout, v.screen);
+        const float s = std::max(0.5f, std::min(w / 820.f, h / 375.f));
+        const bool active = v.gas_armed || v.auto_gas;
+        const float play_opacity = std::min(1.f, v.layout.opacity * .01f + (v.auto_gas ? .30f : 0.f));
+        const float vis_a = v.fade * play_opacity;
+        const float cr = active ? .784f : 1.f;
+        const float cg = active ? .941f : 1.f;
+        const float cb = active ? .533f : 1.f;
+        if (v.gas_drag_up) {
+            const float y_bot = ag.gy0 - 4.f * s;
+            const float y_top = ag.cy + ag.r + 4.f * s;
+            const float span = y_bot - y_top;
+            if (span > 6.f * s) {
+                const float line_hw = std::max(1.4f, 1.8f * s);
+                const float step = std::max(10.f * s, span / 5.f);
+                const float dash_len = step * .56f;
+                const float line_a = (active ? .92f : .68f) * vis_a;
+                for (float y = y_top; y + 2.f * s < y_bot; y += step) {
+                    const float y2 = std::min(y + dash_len, y_bot);
+                    ColorPanel(out, {ag.cx - line_hw, y, line_hw * 2.f, y2 - y}, line_hw, cr, cg, cb, line_a);
+                }
+            }
+        }
+        const float fill_a = active ? std::min(1.f, vis_a * .98f) : (.16f * vis_a);
+        const float rim_a = (active ? .98f : .88f) * vis_a;
+        const float ring_th = std::max(2.6f, (active ? 3.2f : 2.6f) * s);
+        ColorPanel(out, {ag.cx - ag.r, ag.cy - ag.r, ag.r * 2.f, ag.r * 2.f}, ag.r,
+                   active ? cr : .04f, active ? cg : .05f, active ? cb : .08f, fill_a,
+                   ring_th, cr, cg, cb, rim_a);
+        const float bar_hw = ag.r * .44f;
+        const float bar_hh = std::max(1.8f, ag.r * .085f);
+        const float bar_sp = ag.r * .28f;
+        const float br = active ? .06f : cr;
+        const float bg = active ? .09f : cg;
+        const float bb = active ? .04f : cb;
+        for (int k = -1; k <= 1; ++k) {
+            const float ly = ag.cy + float(k) * bar_sp;
+            ColorPanel(out, {ag.cx - bar_hw, ly - bar_hh, bar_hw * 2.f, bar_hh * 2.f}, bar_hh, br, bg, bb, rim_a);
+        }
     }
     if (!v.editing && v.mode == TouchMode::Driving && v.cb_ripple > 0.f) {
         const float lift = h * .045f * (1.f - v.cb_ripple);

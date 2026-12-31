@@ -89,7 +89,7 @@ uint32_t TargetFps() {
 
 uint32_t Percent() {
     const game::Options& o = game::Opt();
-    uint32_t base = std::clamp(app::Get().render_percent, 30u, 125u);
+    uint32_t base = std::clamp(app::Get().render_percent, 30u, 200u);
     if (!o.dynamic_resolution) return base;
     uint32_t p = g_percent;
     const auto [lo, hi] = Bounds(o);

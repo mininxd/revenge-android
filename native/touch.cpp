@@ -69,6 +69,10 @@ struct Finger {
     Point offset{};
     float distance = 0, radius = 0;
     bool arrow_slide = false;  // true for steering/D-pad arrows: release outside, re-press inside
+    bool from_gas = false;
+    bool gas_drag_up = false;
+    bool gas_armed = false;
+    uint64_t gas_arm_ms = 0;
 };
 
 // SDL writes finger state; the game and the XAPI device poller both read it.
@@ -92,10 +96,14 @@ int cb_streak = 0;
 uint64_t cb_last_tap = 0;
 uint64_t cb_phase_start = 0;
 bool cb_active = false;
+bool auto_gas = false;
+uint64_t auto_gas_brake_start_ms = 0;
 constexpr uint64_t kHoldMs = 850;
 constexpr uint64_t kCbPhaseMs = 36;
 constexpr uint64_t kCbStreakWindowMs = 750;
 constexpr uint64_t kCbRippleMs = 450;
+constexpr uint64_t kAutoGasBrakeCancelMs = 200;
+constexpr uint64_t kAutoGasHoldLockMs = 140;
 constexpr int kCbMaxQueued = 8;
 
 std::filesystem::path File() { return app::ExeDir() / "adjustable.cfg"; }
@@ -107,6 +115,9 @@ void Clear() {
     view.stick = {};
     view.skip = 0;
     view.cb_ripple = 0;
+    view.auto_gas = false;
+    view.gas_drag_up = false;
+    view.gas_armed = false;
     skip_until = 0;
     skip_sent = false;
     cb_pulses_remaining = 0;
@@ -114,6 +125,8 @@ void Clear() {
     cb_last_tap = 0;
     cb_phase_start = 0;
     cb_active = false;
+    auto_gas = false;
+    auto_gas_brake_start_ms = 0;
 }
 
 float Alpha(uint64_t now) {
@@ -286,6 +299,30 @@ void Move(Finger& f, Point p) {
         view.stick = {(dx / len) * curved, (dy / len) * curved};
     } else if (f.button == Gas || f.button == Boost || f.button == Brake) {
         const Control next = view.layout.Hit(p, view.screen, view.mode, false);
+        if (f.from_gas && current == TouchMode::Driving && !view.layout.hidden &&
+            view.layout.Visible(Gas, current, false) && next != Boost && next != Brake) {
+            const AutoGasTarget ag = ComputeAutoGasTarget(view.layout, view.screen);
+            const float margin_x = std::max(ag.r * 2.4f, (ag.gx1 - ag.gx0) * 0.65f);
+            const bool in_corridor = (p.x >= ag.gx0 - margin_x) && (p.x <= ag.gx1 + margin_x);
+            const bool above_gas = in_corridor && (p.y < ag.gy0 + (ag.gy1 - ag.gy0) * 0.20f);
+            if (above_gas) {
+                f.button = Gas;
+                f.chord = Count;
+                f.gas_drag_up = true;
+                const bool armed = (p.y <= ag.cy + ag.r * 1.35f);
+                if (armed && !f.gas_armed) f.gas_arm_ms = SDL_GetTicks();
+                else if (!armed) f.gas_arm_ms = 0;
+                f.gas_armed = armed;
+                return;
+            }
+            f.gas_drag_up = false;
+            f.gas_armed = false;
+            f.gas_arm_ms = 0;
+        } else {
+            f.gas_drag_up = false;
+            f.gas_armed = false;
+            f.gas_arm_ms = 0;
+        }
         if (f.button == Gas) {
             if (next == Boost) f.chord = Boost;
             else if (next == Gas) f.chord = Count;
@@ -330,6 +367,17 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
     if (current == TouchMode::Movie && !view.layout.hidden) {
         f.role = Role::Skip;
     } else {
+        if (current == TouchMode::Driving && !view.layout.hidden && auto_gas &&
+            view.layout.Visible(Gas, current, false)) {
+            const AutoGasTarget ag = ComputeAutoGasTarget(view.layout, view.screen);
+            const float dx = p.x - ag.cx, dy = p.y - ag.cy;
+            const float hit_r = ag.r * 1.45f;
+            if (dx * dx + dy * dy <= hit_r * hit_r) {
+                auto_gas = false;
+                auto_gas_brake_start_ms = 0;
+                return;
+            }
+        }
         f.button = view.layout.Hit(p, view.screen, current, false);
         const bool has_stick = std::any_of(fingers.begin(), fingers.end(), [](const Finger& other) {
             return other.button == Stick;
@@ -347,6 +395,11 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
             return;
         }
         if (f.button == Stick && has_stick) return;
+        if (current == TouchMode::Driving && f.button == Gas && auto_gas) {
+            auto_gas = false;
+            auto_gas_brake_start_ms = 0;
+        }
+        f.from_gas = (f.button == Gas);
         f.arrow_slide = f.button == Left || f.button == Right || (f.button >= Up && f.button <= DRight);
         // The XAPI connection poller also calls Poll. Keep brief taps observable
         // for a game frame instead of consuming them on the first host poll.
@@ -382,20 +435,54 @@ void Release(Finger f, Point p, bool canceled) {
         const Toolbar bar(view.screen, view.toolbar);
         if (f.tool == Opacity) Slide(p.x, bar);
         else if (bar.tools[f.tool].Contains(p)) Activate(f.tool);
-    } else if (f.role == Role::Button && f.button != Count && view.layout.Bounds(f.button, view.screen).Contains(p)) {
-        if (f.button == Settings) Open();
-        else if (f.button == Swap) SwapMode();
+    } else if (f.role == Role::Button && f.button != Count) {
+        if (current == TouchMode::Driving && f.from_gas && f.gas_armed) {
+            auto_gas = true;
+            auto_gas_brake_start_ms = 0;
+        }
+        if (view.layout.Bounds(f.button, view.screen).Contains(p)) {
+            if (f.button == Settings) Open();
+            else if (f.button == Swap) SwapMode();
+        }
     }
 }
 
 void UpdateHeld(uint64_t now) {
     for (int i = 0; i < Count; ++i) view.held[i] = now < pulse[i];
     view.skip = 0;
+    bool drag_up = false;
+    bool armed = false;
     for (const auto& f : fingers) {
         if (f.role == Role::Button && f.button != Count && f.button != Drift) view.held[f.button] = true;
         if (f.role == Role::Button && f.chord != Count && f.chord != Drift) view.held[f.chord] = true;
+        if (f.role == Role::Button && f.from_gas && f.gas_drag_up) {
+            drag_up = true;
+            armed |= f.gas_armed;
+            if (!auto_gas && !view.editing && !view.layout.hidden && current == TouchMode::Driving &&
+                f.gas_armed && f.gas_arm_ms != 0 && now >= f.gas_arm_ms + kAutoGasHoldLockMs) {
+                auto_gas = true;
+                auto_gas_brake_start_ms = 0;
+            }
+        }
         if (f.role == Role::Skip) view.skip = std::max(view.skip, std::min(1.f, float(now - f.down) / kHoldMs));
     }
+    if (!auto_gas || view.editing || view.layout.hidden || current != TouchMode::Driving) {
+        auto_gas_brake_start_ms = 0;
+    } else {
+        if (view.held[Brake]) {
+            if (auto_gas_brake_start_ms == 0) auto_gas_brake_start_ms = now;
+            else if (now - auto_gas_brake_start_ms >= kAutoGasBrakeCancelMs) {
+                auto_gas = false;
+                auto_gas_brake_start_ms = 0;
+            }
+        } else {
+            auto_gas_brake_start_ms = 0;
+        }
+        if (auto_gas && !view.held[Brake]) view.held[Gas] = true;
+    }
+    view.auto_gas = auto_gas;
+    view.gas_drag_up = drag_up;
+    view.gas_armed = armed;
     while (cb_pulses_remaining > 0 && now >= cb_phase_start + kCbPhaseMs) {
         cb_phase_start += kCbPhaseMs;
         if (cb_active) {

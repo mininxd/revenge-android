@@ -99,6 +99,13 @@ struct Toolbar {
     Toolbar(Point screen, Point position);
 };
 
+struct AutoGasTarget {
+    float gx0 = 0, gy0 = 0, gx1 = 0, gy1 = 0;
+    float cx = 0, cy = 0, r = 0;
+};
+
+AutoGasTarget ComputeAutoGasTarget(const Layout& layout, Point screen);
+
 struct View {
     Layout layout;
     TouchMode mode = TouchMode::Loading;
@@ -108,6 +115,9 @@ struct View {
     Tool focus = ToolCount;
     bool editing = false;
     bool save_error = false;
+    bool auto_gas = false;
+    bool gas_drag_up = false;
+    bool gas_armed = false;
     float fade = 1;
     float skip = 0;
     float cb_ripple = 0;

@@ -59,7 +59,7 @@ struct DisplayLogsSnapshot {
     uint32_t render_pct = 100;
     uint32_t render_w = 0;
     uint32_t render_h = 0;
-    const char* app_version = "1.0";
+    const char* app_version = "1.0.1";
     const char* build_commit = "";
     const char* vulkan_api = "Vulkan";
     const char* android_ver = "";
@@ -99,6 +99,7 @@ void OpenAdvancedOptions();
 void CloseAdvancedOptions();
 bool IsAdvancedOptionsOpen();
 void OpenAdvancedOptionsActivity();
+void OpenGraphicsSettings();
 void PickCustomDriverZip();
 void RestartAppForDriver();
 void ShowModMessageDialog(const std::string& title, const std::string& message);

@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "common/menu.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "cpu/x86_ops.h"
@@ -98,6 +99,35 @@ bool HudShown() {
 }
 
 }  // namespace game
+
+// Apt GetLocalisedString passes the key in EDI and a 64-byte UTF-8 output buffer on the stack.
+X86_EXTERN_FUNC(__imp__sub_00097200);
+X86_FUNC(sub_00097200) {
+    const uint32_t pending = X86_MEM32(0x00483D20);
+    const uint32_t screen = pending < 0x55 ? pending : X86_MEM32(0x00483D24);
+    if (screen == 0x04 && ctx.edi) {
+        const char* key = X86_PTR(const char, ctx.edi);
+        if (std::strcmp(key[0] == '$' ? key + 1 : key, "FEONLINE") == 0) {
+            constexpr char label[] = "GRAPHICS";
+            std::memcpy(base + X86_MEM32(ctx.esp + 4), label, sizeof(label));
+            ctx.esp += 8;  // ret 4
+            return;
+        }
+    }
+    __imp__sub_00097200(ctx, base);
+}
+
+// MainMenu::SelectedOption(2) normally transitions to Xbox Live at 0x925E8.
+X86_EXTERN_FUNC(__imp__sub_00092570);
+X86_FUNC(sub_00092570) {
+    if (X86_MEM32(ctx.esp + 4) == 5 && X86_MEM32(ctx.esp + 12) == 2 && X86_MEM32(ctx.esp + 16) == 2) {
+        app::OpenGraphicsSettings();
+        ctx.eax = 0;
+        ctx.esp += 20;  // ret 0x10
+        return;
+    }
+    __imp__sub_00092570(ctx, base);
+}
 
 // Override D3D8LTCG CMiniport NV2A hardware tile/idle routines that Burnout Revenge calls
 // directly (inlined SetTile path in sub_0004E130). Vulkan manages tiling internally.
