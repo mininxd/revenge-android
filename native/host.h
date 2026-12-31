@@ -154,8 +154,8 @@ void PadUsed();
 // clear all held touch fingers & keyboard keys (on overlay open/close or window focus loss)
 void ClearAllInputs();
 void EditLayout();
-// render thread, once: rasterize SVG skins + crisp UI font into RGBA atlas
-bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
+// render thread, once: rasterize SVG skins + crisp UI font into 1-byte-per-pixel R8 alpha atlas
+bool LoadSkin(std::vector<uint8_t>& alpha, uint32_t& w, uint32_t& h);
 void SetSkinReady(bool ready);
 }  // namespace touch
 

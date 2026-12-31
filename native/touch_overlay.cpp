@@ -23,10 +23,11 @@ constexpr int kThumb = Count;
 std::array<Rect, Count + 1> icons{};
 stbtt_bakedchar font[95]{};
 
-void Sprite(std::vector<Quad>& out, Rect b, Rect uv, float alpha, float tint = 1) {
+void Sprite(std::vector<Quad>& out, Rect b, Rect uv, float alpha,
+            float r = 1, float g = 1, float bl = 1) {
     out.push_back({b.x, b.y, b.x + b.w, b.y + b.h,
                    uv.x / kWidth, uv.y / kHeight, (uv.x + uv.w) / kWidth, (uv.y + uv.h) / kHeight,
-                   tint, tint, tint, alpha, 0, 0, 0, 0, 0, 0, 0});
+                   r, g, bl, alpha, 0, 0, 0, 0, 0, 0, 0});
 }
 
 void Panel(std::vector<Quad>& out, Rect b, float radius, float fill, float alpha,
@@ -49,7 +50,7 @@ void Text(std::vector<Quad>& out, Point center, float height, std::string_view l
         if (ch < 32 || ch > 126) continue;
         const auto& g = font[ch - 32];
         const Rect uv{float(g.x0), float(g.y0 + kFontTop), float(g.x1 - g.x0), float(g.y1 - g.y0)};
-        if (uv.w) Sprite(out, {x + g.xoff * scale, baseline + g.yoff * scale, uv.w * scale, uv.h * scale}, uv, alpha, tint);
+        if (uv.w) Sprite(out, {x + g.xoff * scale, baseline + g.yoff * scale, uv.w * scale, uv.h * scale}, uv, alpha, tint, tint, tint);
         x += g.xadvance * scale;
     }
 }
@@ -64,8 +65,13 @@ void Editor(const View& v, std::vector<Quad>& out) {
     const bool optional = selected && buttons[v.selected].optional;
     const char* hide = optional ? (layout.places[v.selected].hidden ? "Show" : "Hide") :
                                   (layout.hidden ? "Show all" : "Hide all");
-    const char* labels[ToolCount] = {"-", "+", layout.snap ? "Snap on" : "Snap off", hide,
-                                     v.mode == TouchMode::Menu ? "Menu" : "In game", "Opacity", "Reset", "Cancel", "Save"};
+    const char* labels[ToolCount] = {
+        "-", "+", layout.snap ? "Snap on" : "Snap off", hide,
+        v.mode == TouchMode::Menu ? "Menu" : "In game", "Opacity",
+        layout.auto_gas ? "Auto-gas on" : "Auto-gas off",
+        layout.floating_stick ? "Float stick on" : "Float stick off",
+        layout.crashbreaker_tap ? "CB tap on" : "CB tap off",
+        "Reset", "Cancel", "Save"};
     Panel(out, bar.panel, 12 * s, .105f, .96f, 1.5f * s, .8f);
     Panel(out, bar.grip, 7 * s, .23f, 1);
     const Point grip = bar.grip.Center();
@@ -96,11 +102,18 @@ void Editor(const View& v, std::vector<Quad>& out) {
     for (int i = 0; i < ToolCount; ++i) {
         if (i == Opacity) continue;
         const bool size = i == Smaller || i == Larger;
-        Text(out, bar.tools[i].Center(), (size ? 30 : 19) * s, labels[i], size && !selected ? .55f : 1.f, i == Save ? .1f : 1.f);
+        const bool compact = i == AutoGas || i == FloatStick || i == CrashTap;
+        Text(out, bar.tools[i].Center(), (size ? 30 : compact ? 15.5f : 19) * s, labels[i],
+             size && !selected ? .55f : 1.f, i == Save ? .1f : 1.f);
     }
     const char* hint = selected ? buttons[v.selected].label : "Drag a button or pinch to resize";
-    if (v.selected == Crashbreaker) hint = "Crashbreaker (B)";
+    if (v.selected == Gas) hint = "Gas + Action (RT + A)";
+    if (v.selected == Crashbreaker)
+        hint = layout.crashbreaker_tap ? "CB tap on: tap center screen (x2-x4 B)" : "Crashbreaker (B)";
     if (v.selected == Boost) hint = "Boost / Launch / Impact Time (A)";
+    if (v.focus == AutoGas) hint = "Hold gas automatically while driving";
+    if (v.focus == FloatStick) hint = "Center analog stick where thumb touches";
+    if (v.focus == CrashTap) hint = "Tap center screen for multiplied B pulses";
     if (layout.hidden && !optional) hint = "Controls hidden after Save";
     if (v.save_error) hint = "Cannot save adjustable.cfg. Retry or cancel.";
     Text(out, label, 17 * s, hint);
@@ -108,13 +121,12 @@ void Editor(const View& v, std::vector<Quad>& out) {
 
 }  // namespace
 
-bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
+bool LoadSkin(std::vector<uint8_t>& alpha, uint32_t& w, uint32_t& h) {
     w = kWidth;
     h = kHeight;
-    // Only coverage is needed. Keeping even transparent texels white avoids a
-    // dark fringe when Vulkan filters the edges of the white outlines.
-    rgba.assign(size_t(w) * h * 4, 255);
-    for (size_t i = 3; i < rgba.size(); i += 4) rgba[i] = 0;
+    // 1-byte-per-pixel R8 alpha atlas (4x less VRAM & upload bandwidth than RGBA8).
+    // Vulkan views it with component swizzle (1, 1, 1, R) so edges stay pure white.
+    alpha.assign(size_t(w) * h, 0);
     int x = 3, y = 3, row = 0;
     for (int i = 0; i <= kThumb; ++i) {
         const char* name = i == kThumb ? "analog-thumb" : buttons[i].icon;
@@ -144,21 +156,22 @@ bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
         bmp.convertToRGBA();
         for (int j = 0; j < height; ++j) {
             const uint8_t* src = bmp.data() + j * bmp.stride();
-            for (int k = 0; k < width; ++k) rgba[((y + j) * w + x + k) * 4 + 3] = src[k * 4 + 3];
+            uint8_t* dst = alpha.data() + size_t(y + j) * w + x;
+            for (int k = 0; k < width; ++k) dst[k] = src[k * 4 + 3];
         }
         icons[i] = {float(x), float(y), float(width), float(height)};
         row = std::max(row, height);
         x += width + 6;
     }
     auto* ttf = static_cast<unsigned char*>(SDL_LoadFile("fonts/Roboto-Bold.ttf", nullptr));
-    std::vector<unsigned char> pixels(kWidth * (kHeight - kFontTop));
+    std::vector<unsigned char> pixels(size_t(kWidth) * (kHeight - kFontTop));
     const bool baked = ttf && stbtt_BakeFontBitmap(ttf, 0, kFontSize, pixels.data(), kWidth, kHeight - kFontTop, 32, 95, font) > 0;
     SDL_free(ttf);
     if (!baked) {
         LOGE("touch: cannot load the layout editor font");
         return false;
     }
-    for (size_t i = 0; i < pixels.size(); ++i) rgba[(kFontTop * kWidth + i) * 4 + 3] = pixels[i];
+    std::copy(pixels.begin(), pixels.end(), alpha.begin() + size_t(kFontTop) * kWidth);
     return true;
 }
 
@@ -202,29 +215,47 @@ void Draw(const View& v, std::vector<Quad>& out) {
         const auto id = Control(i);
         if (!v.layout.Visible(id, v.mode, v.editing)) continue;
         auto b = v.layout.Bounds(id, v.screen);
+        if (id == Stick && v.stick_floating && !v.editing) b = Around(v.stick_origin, b.w, b.h);
         const bool selected = v.editing && v.selected == id;
         const bool hidden = v.editing && v.layout.places[i].hidden;
+        const bool auto_gas = id == Gas && v.auto_gas_active && !v.held[i];
         float opacity = v.layout.opacity * .01f;
         if (id == Settings) opacity = std::max(.72f, opacity);
         if (hidden) opacity = .33f;
+        if (auto_gas) opacity = std::max(.82f, opacity);
         if (selected || v.held[i]) opacity = 1;
         opacity *= v.fade;
+        float tr = 1.f, tg = 1.f, tb = 1.f;
+        if (!v.editing && (v.held[i] || auto_gas)) {
+            if (id == Boost) { tr = 1.f; tg = .72f; tb = .28f; }
+            else if (id == Brake || id == Drift) { tr = 1.f; tg = .42f; tb = .36f; }
+            else if (id == Gas) { tr = .58f; tg = 1.f; tb = .72f; }
+            else if (id == Crashbreaker) { tr = 1.f; tg = .62f; tb = .18f; }
+        }
         if (v.held[i] && id != Stick) b = Around(b.Center(), b.w * .92f, b.h * .92f);
         if (buttons[i].icon) {
             int icon = i;
             if (id == Swap && (v.mode == TouchMode::Menu ? v.layout.menu_analog : v.layout.analog))
                 icon = v.mode == TouchMode::Menu ? DRight : Right;
-            Sprite(out, b, icons[icon], opacity);
+            Sprite(out, b, icons[icon], opacity, tr, tg, tb);
             if (id == Stick) {
                 const auto c = b.Center();
                 const Point thumb{c.x + b.w * .24f * v.stick.x, c.y - b.h * .24f * v.stick.y};
-                Sprite(out, Around(thumb, b.w * .5f, b.h * .5f), icons[kThumb], opacity);
+                Sprite(out, Around(thumb, b.w * .5f, b.h * .5f), icons[kThumb], opacity, tr, tg, tb);
             }
         } else {
             Text(out, b.Center(), b.h * (id == Track ? .36f : .67f), buttons[i].label, opacity);
         }
         if (hidden) Text(out, {b.Center().x, b.y + b.h - .06f * b.h}, .18f * b.h, "Hidden");
     }
+    if (!v.editing && v.mode == TouchMode::Driving && v.layout.crashbreaker_tap && v.cb_ripple > 0.f) {
+            const float r = h * (.085f + .095f * (1.f - v.cb_ripple));
+            const float a = v.cb_ripple * v.fade;
+            Sprite(out, Around(v.cb_tap_pos, 2 * r, 2 * r), icons[Crashbreaker], a, 1.f, .62f, .18f);
+            char mult[8];
+            std::snprintf(mult, sizeof(mult), "x%d", v.cb_multiplier);
+            Text(out, {v.cb_tap_pos.x, std::max(h * .03f, v.cb_tap_pos.y - r * 1.15f)}, h * .042f, mult, a);
+        }
     if (v.editing) Editor(v, out);
 }
 

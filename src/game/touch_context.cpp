@@ -11,7 +11,13 @@ constexpr uint32_t kFrontend = 0x005163D8;
 constexpr uint32_t kNoScreen = 0x55;
 constexpr uint32_t kLoading = 0x53;
 
-TouchMode Classify(uint32_t state, uint32_t phase, uint32_t root, uint32_t screen, bool menu, bool paused) {
+// Verified from USA 0x003D0480 screen table: pause, post-event, results, dialogs, unlock screens.
+bool IsMenuScreenId(uint32_t id) {
+    return id == 0x19 || id == 0x1A || (id >= 0x1D && id <= 0x27) ||
+           (id >= 0x29 && id <= 0x2B) || id == 0x3E || (id >= 0x48 && id <= 0x4C) || id == 0x4F;
+}
+
+TouchMode Classify(uint32_t state, uint32_t phase, uint32_t root, uint32_t pending, uint32_t screen, bool menu, bool paused) {
     using namespace safe_mem;
     // sub_000858BB tests the XMV player and its end flag. Previews embedded in
     // car selection and other interactive pages must leave navigation available.
@@ -27,7 +33,8 @@ TouchMode Classify(uint32_t state, uint32_t phase, uint32_t root, uint32_t scree
         if (root == kLoading) return TouchMode::Loading;
         return TouchMode::Menu;
     }
-    if (paused) return TouchMode::Menu;
+    if (pending == kLoading) return TouchMode::Loading;
+    if (paused || (pending < kNoScreen && IsMenuScreenId(pending))) return TouchMode::Menu;
     if (menu) return root == kLoading ? TouchMode::Loading : TouchMode::Menu;
     return TouchMode::Driving;
 }
@@ -46,12 +53,12 @@ void UpdateTouchTelemetry() {
     // sub_00014C40 gates gamepad processing on the frontend's input flag.
     const bool menu = Read8(0x005D7A86) != 0;
     const bool paused = Read32(0x00549184, UINT32_MAX) < 4;
-    const auto mode = Classify(state, phase, root, screen, menu, paused);
+    const auto mode = Classify(state, phase, root, pending, screen, menu, paused);
     auto& controls = Telemetry().controls;
     if (controls.load(std::memory_order_relaxed) != mode) {
         controls.store(mode, std::memory_order_relaxed);
-        LOGI("touch: mode=%u state=%08X phase=%u root=%02X screen=%02X menu=%d paused=%d",
-             unsigned(mode), state, phase, root, screen, int(menu), int(paused));
+        LOGI("touch: mode=%u state=%08X phase=%u root=%02X pending=%02X screen=%02X menu=%d paused=%d",
+             unsigned(mode), state, phase, root, pending, screen, int(menu), int(paused));
     }
 }
 

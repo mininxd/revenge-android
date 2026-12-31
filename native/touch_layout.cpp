@@ -19,6 +19,7 @@ bool Layout::Visible(Control id, TouchMode mode, bool editing) const {
     if (!editing && (hidden || places[id].hidden)) return false;
     if (mode == TouchMode::Title) return id == Ok;
     if (id == Swap) return true;
+    if (!editing && id == Crashbreaker && crashbreaker_tap) return false;
     const bool driving = mode == TouchMode::Driving;
     if (id == Stick) return driving ? analog : menu_analog;
     if (id == Left || id == Right) return driving && !analog;
@@ -102,6 +103,9 @@ void Layout::Load(const std::filesystem::path& path) {
         if (key == "menu_analog") menu_analog = value != 0;
         if (key == "controls_hidden") hidden = value != 0;
         if (key == "snap") snap = value != 0;
+        if (key == "auto_gas") auto_gas = value != 0;
+        if (key == "floating_stick") floating_stick = value != 0;
+        if (key == "crashbreaker_tap") crashbreaker_tap = value != 0;
         if (!key.starts_with("control.")) continue;
         float y, r;
         int hide;
@@ -119,8 +123,10 @@ bool Layout::Save(const std::filesystem::path& path) const {
     tmp += ".tmp";
     std::ofstream out(tmp);
     out << "# Revenge touch controls: center x, center y, half-height, hidden\n"
-        << "layout_version = 6\nopacity = " << opacity / 100.f << "\nanalog_stick = " << analog
-        << "\nmenu_analog = " << menu_analog << "\ncontrols_hidden = " << hidden << "\nsnap = " << snap << '\n';
+        << "layout_version = 7\nopacity = " << opacity / 100.f << "\nanalog_stick = " << analog
+        << "\nmenu_analog = " << menu_analog << "\ncontrols_hidden = " << hidden << "\nsnap = " << snap
+        << "\nauto_gas = " << auto_gas << "\nfloating_stick = " << floating_stick
+        << "\ncrashbreaker_tap = " << crashbreaker_tap << '\n';
     for (int i = 0; i < Count; ++i) {
         const auto& p = places[i];
         out << "control." << buttons[i].id << " = " << p.x << ", " << p.y << ", " << p.radius << ", " << p.hidden << '\n';
@@ -132,14 +138,14 @@ bool Layout::Save(const std::filesystem::path& path) const {
 }
 
 Toolbar::Toolbar(Point screen, Point position) {
-    scale = std::min((screen.x - 12) / 520, screen.y / 365);
-    const float w = 520 * scale, h = 164 * scale;
+    scale = std::min((screen.x - 12) / 520, screen.y / 420);
+    const float w = 520 * scale, h = 216 * scale;
     panel = {std::clamp(position.x - w / 2, 6.f, screen.x - w - 6),
              std::clamp(position.y, 6.f, screen.y - h - 6), w, h};
     auto rect = [&](float x, float y, float width, float height = 44) {
         return Rect{panel.x + scale * x, panel.y + scale * y, scale * width, scale * height};
     };
-    grip = rect(8, 8, 44, 148);
+    grip = rect(8, 8, 44, 200);
     tools[Smaller] = rect(60, 8, 46);
     tools[Larger] = rect(112, 8, 46);
     tools[Snap] = rect(164, 8, 108);
@@ -147,9 +153,12 @@ Toolbar::Toolbar(Point screen, Point position) {
     tools[Page] = rect(396, 8, 116);
     tools[Opacity] = rect(60, 60, 452);
     track = rect(160, 79, 276, 6);
-    tools[Reset] = rect(60, 112, 146);
-    tools[Cancel] = rect(212, 112, 146);
-    tools[Save] = rect(364, 112, 148);
+    tools[AutoGas] = rect(60, 112, 146);
+    tools[FloatStick] = rect(212, 112, 146);
+    tools[CrashTap] = rect(364, 112, 148);
+    tools[Reset] = rect(60, 164, 146);
+    tools[Cancel] = rect(212, 164, 146);
+    tools[Save] = rect(364, 164, 148);
 }
 
 }  // namespace touch

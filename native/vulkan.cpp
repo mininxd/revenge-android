@@ -3139,6 +3139,9 @@ private:
     VkPipeline overlay_sdf_pipe_ = VK_NULL_HANDLE;
     VkFormat overlay_pipe_fmt_ = VK_FORMAT_UNDEFINED;
     std::vector<touch::Quad> ui_quads_;
+    std::vector<touch::Quad> prev_ui_quads_;
+    float prev_ui_w_ = 0.0f, prev_ui_h_ = 0.0f;
+    uint32_t prev_ui_rot_ = 0;
     std::vector<OverlayTexVert> ui_tex_verts_;
     std::vector<OverlaySdfVert> ui_sdf_verts_;
     std::vector<OverlayRun> ui_runs_;
@@ -8220,9 +8223,6 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
 void VulkanBackend::PrepareUi(float w, float h) {
     if (app::kGame.ui) app::kGame.ui(fps_);
     ui_quads_.clear();
-    ui_tex_verts_.clear();
-    ui_sdf_verts_.clear();
-    ui_runs_.clear();
     ui_tex_alloc_ = {};
     ui_sdf_alloc_ = {};
     nav_trig_alloc_ = {};
@@ -8293,52 +8293,73 @@ void VulkanBackend::PrepareUi(float w, float h) {
     }
 
     touch::BuildOverlay(ui_quads_, w, h);
-    if (ui_quads_.empty() || w <= 1.0f || h <= 1.0f) return;
+    if (ui_quads_.empty() || w <= 1.0f || h <= 1.0f) {
+        prev_ui_quads_.clear();
+        ui_tex_verts_.clear();
+        ui_sdf_verts_.clear();
+        ui_runs_.clear();
+        return;
+    }
 
-    const float inv_w = 2.0f / w;
-    const float inv_h = 2.0f / h;
-    for (const touch::Quad& q : ui_quads_) {
-        const float qw = q.x1 - q.x0;
-        const float qh = q.y1 - q.y0;
-        if (qw <= 0.5f || qh <= 0.5f) continue;
+    static_assert(sizeof(touch::Quad) == 19 * 4);
+    const bool ui_same = (w == prev_ui_w_ && h == prev_ui_h_ && swap_rot_mode_ == prev_ui_rot_ &&
+                          ui_quads_.size() == prev_ui_quads_.size() &&
+                          std::memcmp(ui_quads_.data(), prev_ui_quads_.data(),
+                                      ui_quads_.size() * sizeof(touch::Quad)) == 0);
+    if (!ui_same) {
+        prev_ui_w_ = w;
+        prev_ui_h_ = h;
+        prev_ui_rot_ = swap_rot_mode_;
+        prev_ui_quads_ = ui_quads_;
+        ui_tex_verts_.clear();
+        ui_sdf_verts_.clear();
+        ui_runs_.clear();
 
-        const float nx0 = q.x0 * inv_w - 1.0f;
-        const float nx1 = q.x1 * inv_w - 1.0f;
-        const float ny0 = 1.0f - q.y0 * inv_h;
-        const float ny1 = 1.0f - q.y1 * inv_h;
-        float x00 = 0, y00 = 0, x10 = 0, y10 = 0, x01 = 0, y01 = 0, x11 = 0, y11 = 0;
-        RotateNdc(swap_rot_mode_, nx0, ny0, x00, y00);
-        RotateNdc(swap_rot_mode_, nx1, ny0, x10, y10);
-        RotateNdc(swap_rot_mode_, nx0, ny1, x01, y01);
-        RotateNdc(swap_rot_mode_, nx1, ny1, x11, y11);
-        const bool is_sdf = (q.mode != 0u);
+        const float inv_w = 2.0f / w;
+        const float inv_h = 2.0f / h;
+        for (const touch::Quad& q : ui_quads_) {
+            const float qw = q.x1 - q.x0;
+            const float qh = q.y1 - q.y0;
+            if (qw <= 0.5f || qh <= 0.5f) continue;
 
-        if (!is_sdf) {
-            const uint32_t first = uint32_t(ui_tex_verts_.size());
-            ui_tex_verts_.push_back({x00, y00, q.u0, q.v0, q.r, q.g, q.b, q.a});
-            ui_tex_verts_.push_back({x10, y10, q.u1, q.v0, q.r, q.g, q.b, q.a});
-            ui_tex_verts_.push_back({x01, y01, q.u0, q.v1, q.r, q.g, q.b, q.a});
-            ui_tex_verts_.push_back({x10, y10, q.u1, q.v0, q.r, q.g, q.b, q.a});
-            ui_tex_verts_.push_back({x11, y11, q.u1, q.v1, q.r, q.g, q.b, q.a});
-            ui_tex_verts_.push_back({x01, y01, q.u0, q.v1, q.r, q.g, q.b, q.a});
-            if (!ui_runs_.empty() && !ui_runs_.back().sdf) {
-                ui_runs_.back().count += 6u;
+            const float nx0 = q.x0 * inv_w - 1.0f;
+            const float nx1 = q.x1 * inv_w - 1.0f;
+            const float ny0 = 1.0f - q.y0 * inv_h;
+            const float ny1 = 1.0f - q.y1 * inv_h;
+            float x00 = 0, y00 = 0, x10 = 0, y10 = 0, x01 = 0, y01 = 0, x11 = 0, y11 = 0;
+            RotateNdc(swap_rot_mode_, nx0, ny0, x00, y00);
+            RotateNdc(swap_rot_mode_, nx1, ny0, x10, y10);
+            RotateNdc(swap_rot_mode_, nx0, ny1, x01, y01);
+            RotateNdc(swap_rot_mode_, nx1, ny1, x11, y11);
+            const bool is_sdf = (q.mode != 0u);
+
+            if (!is_sdf) {
+                const uint32_t first = uint32_t(ui_tex_verts_.size());
+                ui_tex_verts_.push_back({x00, y00, q.u0, q.v0, q.r, q.g, q.b, q.a});
+                ui_tex_verts_.push_back({x10, y10, q.u1, q.v0, q.r, q.g, q.b, q.a});
+                ui_tex_verts_.push_back({x01, y01, q.u0, q.v1, q.r, q.g, q.b, q.a});
+                ui_tex_verts_.push_back({x10, y10, q.u1, q.v0, q.r, q.g, q.b, q.a});
+                ui_tex_verts_.push_back({x11, y11, q.u1, q.v1, q.r, q.g, q.b, q.a});
+                ui_tex_verts_.push_back({x01, y01, q.u0, q.v1, q.r, q.g, q.b, q.a});
+                if (!ui_runs_.empty() && !ui_runs_.back().sdf) {
+                    ui_runs_.back().count += 6u;
+                } else {
+                    ui_runs_.push_back({false, first, 6u});
+                }
             } else {
-                ui_runs_.push_back({false, first, 6u});
-            }
-        } else {
-            const uint32_t first = uint32_t(ui_sdf_verts_.size());
-            const float fm = float(q.mode);
-            ui_sdf_verts_.push_back({x00, y00, 0.0f, 0.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
-            ui_sdf_verts_.push_back({x10, y10, 1.0f, 0.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
-            ui_sdf_verts_.push_back({x01, y01, 0.0f, 1.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
-            ui_sdf_verts_.push_back({x10, y10, 1.0f, 0.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
-            ui_sdf_verts_.push_back({x11, y11, 1.0f, 1.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
-            ui_sdf_verts_.push_back({x01, y01, 0.0f, 1.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
-            if (!ui_runs_.empty() && ui_runs_.back().sdf) {
-                ui_runs_.back().count += 6u;
-            } else {
-                ui_runs_.push_back({true, first, 6u});
+                const uint32_t first = uint32_t(ui_sdf_verts_.size());
+                const float fm = float(q.mode);
+                ui_sdf_verts_.push_back({x00, y00, 0.0f, 0.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
+                ui_sdf_verts_.push_back({x10, y10, 1.0f, 0.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
+                ui_sdf_verts_.push_back({x01, y01, 0.0f, 1.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
+                ui_sdf_verts_.push_back({x10, y10, 1.0f, 0.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
+                ui_sdf_verts_.push_back({x11, y11, 1.0f, 1.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
+                ui_sdf_verts_.push_back({x01, y01, 0.0f, 1.0f, q.r, q.g, q.b, q.a, qw, qh, q.radius_px, q.border_px, q.br, q.bg, q.bb, q.ba, fm});
+                if (!ui_runs_.empty() && ui_runs_.back().sdf) {
+                    ui_runs_.back().count += 6u;
+                } else {
+                    ui_runs_.push_back({true, first, 6u});
+                }
             }
         }
     }
@@ -8440,23 +8461,38 @@ void VulkanBackend::UploadSkin() {
     if (skin_tried_ || !game::Opt().touch_controls) return;
     skin_tried_ = true;
     touch::SetSkinReady(false);
-    std::vector<uint8_t> rgba;
+    std::vector<uint8_t> alpha;
     uint32_t w = 0, h = 0;
-    if (!touch::LoadSkin(rgba, w, h)) return;
+    if (!touch::LoadSkin(alpha, w, h)) return;
     constexpr auto usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (!CreateImage(skin_, VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, 1, usage, VK_IMAGE_VIEW_TYPE_2D) || !skin_.view) {
+    if (!CreateImage(skin_, VK_FORMAT_R8_UNORM, w, h, 1, 1, 1, usage, VK_IMAGE_VIEW_TYPE_2D) || !skin_.view) {
         if (skin_.image) Destroy(skin_);
-        LOGE("touch: could not allocate the overlay texture");
+        LOGE("touch: could not allocate the R8 overlay texture");
+        return;
+    }
+    // Re-create view with (1, 1, 1, R) swizzle so the shared overlay shader reads pure white outlines.
+    vkDestroyImageView(dev_, skin_.view, nullptr);
+    skin_.view = VK_NULL_HANDLE;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = skin_.image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = VK_FORMAT_R8_UNORM;
+    vi.components = {VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_ONE,
+                     VK_COMPONENT_SWIZZLE_ONE, VK_COMPONENT_SWIZZLE_R};
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(dev_, &vi, nullptr, &skin_.view) != VK_SUCCESS) {
+        Destroy(skin_);
+        LOGE("touch: could not create swizzled R8 overlay view");
         return;
     }
     EndRender();
-    const auto staging = Upload(rgba.size(), tex_copy_align_);
+    const auto staging = Upload(alpha.size(), tex_copy_align_);
     if (!staging.cpu) {
         Destroy(skin_);
         skin_tried_ = false;
         return;
     }
-    std::memcpy(staging.cpu, rgba.data(), rgba.size());
+    std::memcpy(staging.cpu, alpha.data(), alpha.size());
     Transition(skin_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     const VkBufferImageCopy copy{staging.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {w, h, 1}};
     vkCmdCopyBufferToImage(Cb(), staging.buf, skin_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);

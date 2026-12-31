@@ -34,35 +34,42 @@ struct Button {
     const char* id;
     const char* icon;
     const char* label;
-    int key;  // input::Pad analog index, or 8 + digital bit
+    uint8_t analog_mask;    // bit i -> pad.analog[i] = 255
+    uint16_t digital_mask;  // bit b -> pad.buttons |= 1u << b
     Place initial;
     float aspect = 1;
     bool optional = false;
+    constexpr bool HasInput() const { return analog_mask != 0 || digital_mask != 0; }
 };
 
+inline constexpr uint8_t kA = 1u << 0, kB = 1u << 1, kX = 1u << 2, kY = 1u << 3, kBlack = 1u << 4;
+inline constexpr uint8_t kLT = 1u << 6, kRT = 1u << 7;
+inline constexpr uint16_t kUp = 1u << 0, kDown = 1u << 1, kLeft = 1u << 2, kRight = 1u << 3, kStart = 1u << 4;
+
+// Default positions & sizes from adjustable.cfg.
 inline constexpr Button buttons[Count] = {
-    {"steer_left", "steer-left", "Left", -1, {.098f, .76f, .105f}},
-    {"steer_right", "steer-right", "Right", -1, {.276f, .76f, .105f}},
-    {"steer_stick", "analog-base", "Analog", -1, {.185f, .735f, .175f}},
-    {"gas", "gas", "Gas", 7, {.911f, .691f, .232f}, 84.f / 156},
-    {"brake", "brake", "Brake", 6, {.748f, .804f, .130f}, 84.f / 108},
-    {"brake_tap", "handbrake", "Brake tap (LT)", 6, {.910f, .295f, .086f, true}, 1, true},
-    {"boost", "nos", "Boost / Launch", 0, {.748f, .535f, .111f}},
-    {"crashbreaker", "crashbreaker", "B", 1, {.600f, .804f, .090f}},
-    {"pause", "pause", "Pause", 12, {.058f, .088f, .064f}},
-    {"camera", "camera", "Camera", 3, {.174f, .088f, .064f}, 1, true},
-    {"look_back", "look-back", "Look back", 2, {.290f, .088f, .064f}, 1, true},
-    {"track", "track", "Next", 4, {.406f, .088f, .064f, true}, 1, true},
-    {"dpad_up", "dpad-up", "Up", 8, {.192f, .480f, .098f}},
-    {"dpad_down", "dpad-down", "Down", 9, {.192f, .865f, .098f}},
-    {"dpad_left", "dpad-left", "Left", 10, {.067f, .6725f, .092f}},
-    {"dpad_right", "dpad-right", "Right", 11, {.317f, .6725f, .092f}},
-    {"ok", "ok", "OK / Start", 0, {.818f, .817f, .081f}, 2.375f},
-    {"back", "back", "Back", 1, {.818f, .607f, .081f}, 2.375f},
-    {"menu_x", "menu-x", "X", 2, {.744f, .401f, .066f}, 1, true},
-    {"menu_y", "menu-y", "Y", 3, {.892f, .401f, .066f}, 1, true},
-    {"steer_mode", "analog", "Steering", -1, {.827f, .088f, .064f}},
-    {"edit_layout", "layout", "Settings", -1, {.942f, .088f, .067f}},
+    {"steer_left", "steer-left", "Left", 0, 0, {.098f, .76f, .105f}},
+    {"steer_right", "steer-right", "Right", 0, 0, {.276f, .76f, .105f}},
+    {"steer_stick", "analog-base", "Analog", 0, 0, {.185f, .735f, .175f}},
+    {"gas", "gas", "Gas", uint8_t(kRT | kA), 0, {.911f, .691f, .232f}, 84.f / 156},
+    {"brake", "brake", "Brake", kLT, 0, {.8f, .775f, .13f}, 84.f / 108},
+    {"brake_tap", "handbrake", "Brake tap (LT)", kLT, 0, {.9f, .325f, .086f, false}, 1, true},
+    {"boost", "nos", "Boost / Launch", kA, 0, {.8f, .5f, .0917355f}},
+    {"crashbreaker", "crashbreaker", "B", kB, 0, {.5f, .775f, .1089f}},
+    {"pause", "pause", "Pause", 0, kStart, {.058f, .088f, .064f}},
+    {"camera", "camera", "Camera", kY, 0, {.174f, .088f, .064f}, 1, true},
+    {"look_back", "look-back", "Look back", kX, 0, {.29f, .088f, .064f}, 1, true},
+    {"track", "track", "Next", kBlack, 0, {.406f, .088f, .064f, true}, 1, true},
+    {"dpad_up", "dpad-up", "Up", 0, kUp, {.175f, .525f, .1012f}},
+    {"dpad_down", "dpad-down", "Down", 0, kDown, {.175f, .85f, .1012f}},
+    {"dpad_left", "dpad-left", "Left", 0, kLeft, {.1f, .675f, .1012f}},
+    {"dpad_right", "dpad-right", "Right", 0, kRight, {.25f, .675f, .1012f}},
+    {"ok", "ok", "OK / Start", kA, 0, {.875f, .8f, .0891f}, 2.375f},
+    {"back", "back", "Back", kB, 0, {.875f, .625f, .0891f}, 2.375f},
+    {"menu_x", "menu-x", "X", kX, 0, {.725f, .625f, .0726f}, 1, true},
+    {"menu_y", "menu-y", "Y", kY, 0, {.725f, .8f, .0726f}, 1, true},
+    {"steer_mode", "analog", "Steering", 0, 0, {.875f, .1f, .0586667f}},
+    {"edit_layout", "layout", "Settings", 0, 0, {.942f, .088f, .067f}},
 };
 
 struct Layout {
@@ -71,6 +78,9 @@ struct Layout {
     bool menu_analog = false;
     bool hidden = false;
     bool snap = true;
+    bool auto_gas = false;
+    bool floating_stick = false;
+    bool crashbreaker_tap = true;
     int opacity = 75;
 
     Layout();
@@ -83,7 +93,9 @@ struct Layout {
     bool Save(const std::filesystem::path& path) const;
 };
 
-enum Tool { Smaller, Larger, Snap, Hide, Page, Opacity, Reset, Cancel, Save, ToolCount };
+enum Tool {
+    Smaller, Larger, Snap, Hide, Page, Opacity, AutoGas, FloatStick, CrashTap, Reset, Cancel, Save, ToolCount
+};
 
 struct Toolbar {
     Rect panel, grip, track;
@@ -95,14 +107,18 @@ struct Toolbar {
 struct View {
     Layout layout;
     TouchMode mode = TouchMode::Loading;
-    Point screen{}, stick{}, toolbar{};
+    Point screen{}, stick{}, toolbar{}, stick_origin{}, cb_tap_pos{};
     std::array<bool, Count> held{};
     Control selected = Count;
     Tool focus = ToolCount;
     bool editing = false;
     bool save_error = false;
+    bool stick_floating = false;
+    bool auto_gas_active = false;
     float fade = 1;
     float skip = 0;
+    float cb_ripple = 0;
+    int cb_multiplier = 1;
 };
 
 }  // namespace touch
