@@ -5,10 +5,12 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "common/options.h"
 #include "host.h"
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
@@ -601,6 +603,104 @@ static uint64_t Offset(File& f, uint32_t off) {
     return o >= 0 ? uint64_t(o) : f.pos;
 }
 
+struct UiPatch {
+    uint64_t offset;
+    const uint8_t* expected;
+    const uint8_t* replacement;
+    size_t len;
+};
+
+void ApplyUiPatches(const std::string& xbox, uint64_t file_pos, uint8_t* dst, size_t n, const UiPatch* patches, size_t count) {
+    (void)xbox;
+    const uint64_t end = file_pos + n;
+    for (size_t p = 0; p < count; ++p) {
+        const auto& u = patches[p];
+        const uint64_t p_end = u.offset + u.len;
+        if (end <= u.offset || file_pos >= p_end) continue;
+        // Require the full expected signature in-buffer before patching so partial chunks never corrupt data.
+        if (file_pos <= u.offset && end >= p_end) {
+            uint8_t* at = dst + (u.offset - file_pos);
+            if (std::memcmp(at, u.expected, u.len) == 0) {
+                std::memcpy(at, u.replacement, u.len);
+            }
+        }
+    }
+}
+
+bool HasFileSuffixI(const std::string& path, const char* name_upper) {
+    const size_t n = std::strlen(name_upper);
+    if (path.size() < n) return false;
+    const size_t start = path.size() - n;
+    if (start > 0 && path[start - 1] != '\\' && path[start - 1] != '/') return false;
+    for (size_t i = 0; i < n; ++i) {
+        if (std::toupper(uint8_t(path[start + i])) != uint8_t(name_upper[i])) return false;
+    }
+    return true;
+}
+
+void PatchTouchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, size_t n) {
+    if (!n || !buf || !game::Opt().touch_controls) return;
+    auto* dst = static_cast<uint8_t*>(buf);
+    if (HasFileSuffixI(xbox, "MAINUS.BIN")) {
+        // Hide CarSelect "Camera" label (0x383F3F0C) and Xbox Live "SIGN IN" prompts (0xCC6593B8 / 0x5CDEC958).
+        static constexpr uint8_t kCamExp[] = {0x0C, 0x3F, 0x3F, 0x38, 'C', 0, 'a', 0, 'm', 0, 'e', 0, 'r', 0, 'a', 0};
+        static constexpr uint8_t kCamRep[] = {0x0C, 0x3F, 0x3F, 0x38, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0};
+        static constexpr uint8_t kSiExp[]  = {0xB8, 0x93, 0x65, 0xCC, 'S', 0, 'I', 0, 'G', 0, 'N', 0, ' ', 0, 'I', 0, 'N', 0};
+        static constexpr uint8_t kSiRep[]  = {0xB8, 0x93, 0x65, 0xCC, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0};
+        static constexpr uint8_t kSiBExp[] = {0x58, 0xC9, 0xDE, 0x5C, '[', 0, 'S', 0, 'I', 0, 'G', 0, 'N', 0, ' ', 0, 'I', 0, 'N', 0, ']', 0};
+        static constexpr uint8_t kSiBRep[] = {0x58, 0xC9, 0xDE, 0x5C, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0, 0,   0};
+        static constexpr UiPatch kMainUsPatches[] = {
+            {0x27DA0, kCamExp, kCamRep, sizeof(kCamExp)},
+            {0x128D8, kSiExp,  kSiRep,  sizeof(kSiExp)},
+            {0x2FECC, kSiBExp, kSiBRep, sizeof(kSiBExp)},
+        };
+        ApplyUiPatches(xbox, file_pos, dst, n, kMainUsPatches, std::size(kMainUsPatches));
+    } else if (HasFileSuffixI(xbox, "FEMAIN.BIN")) {
+        // Hide CarSelect "$FECAMERA" labels & "rstick" (R) icon prompts, and hide/disable MainMenu btnOnline ($FEONLINE).
+        static constexpr uint8_t kFeCamExp[] = {'$', 'F', 'E', 'C', 'A', 'M', 'E', 'R', 'A', 0};
+        static constexpr uint8_t kFeCamRep[] = {0,   'F', 'E', 'C', 'A', 'M', 'E', 'R', 'A', 0};
+        static constexpr uint8_t kRsExp[]    = {'r', 's', 't', 'i', 'c', 'k', 0};
+        static constexpr uint8_t kRsRep[]    = {0,   's', 't', 'i', 'c', 'k', 0};
+        // Apt constant file at 0x1BFB80, entries [50..59] for btnOnline: m_bEnabled (0x1BFD38) & m_bVisible (0x1BFD78).
+        static constexpr uint8_t kOnlineExp[] = {
+            1, 0, 0, 0, 0x48, 0x4A, 0, 0,  // [50] m_bEnabled
+            5, 0, 0, 0, 1,    0,    0, 0,  // [51] true
+            1, 0, 0, 0, 0x54, 0x4A, 0, 0,  // [52] m_refFM
+            1, 0, 0, 0, 0x5C, 0x4A, 0, 0,  // [53] _root.gFM
+            1, 0, 0, 0, 0x68, 0x4A, 0, 0,  // [54] m_initiallySelected
+            5, 0, 0, 0, 0,    0,    0, 0,  // [55] false
+            1, 0, 0, 0, 0x7C, 0x4A, 0, 0,  // [56] m_tabIndex
+            7, 0, 0, 0, 2,    0,    0, 0,  // [57] 2
+            1, 0, 0, 0, 0x88, 0x4A, 0, 0,  // [58] m_bVisible
+            5, 0, 0, 0, 1,    0,    0, 0,  // [59] true
+        };
+        static constexpr uint8_t kOnlineRep[] = {
+            1, 0, 0, 0, 0x48, 0x4A, 0, 0,  // [50] m_bEnabled
+            5, 0, 0, 0, 0,    0,    0, 0,  // [51] false
+            1, 0, 0, 0, 0x54, 0x4A, 0, 0,  // [52] m_refFM
+            1, 0, 0, 0, 0x5C, 0x4A, 0, 0,  // [53] _root.gFM
+            1, 0, 0, 0, 0x68, 0x4A, 0, 0,  // [54] m_initiallySelected
+            5, 0, 0, 0, 0,    0,    0, 0,  // [55] false
+            1, 0, 0, 0, 0x7C, 0x4A, 0, 0,  // [56] m_tabIndex
+            7, 0, 0, 0, 2,    0,    0, 0,  // [57] 2
+            1, 0, 0, 0, 0x88, 0x4A, 0, 0,  // [58] m_bVisible
+            5, 0, 0, 0, 0,    0,    0, 0,  // [59] false
+        };
+        static constexpr UiPatch kFeMainPatches[] = {
+            {0x39CD64, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
+            {0x39CDEC, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
+            {0x39CE50, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
+            {0x39CEB0, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
+            {0x39CDA0, kRsExp,     kRsRep,     sizeof(kRsExp)},
+            {0x39CE18, kRsExp,     kRsRep,     sizeof(kRsExp)},
+            {0x39CE78, kRsExp,     kRsRep,     sizeof(kRsExp)},
+            {0x39CEC8, kRsExp,     kRsRep,     sizeof(kRsExp)},
+            {0x1BFD30, kOnlineExp, kOnlineRep, sizeof(kOnlineExp)},
+        };
+        ApplyUiPatches(xbox, file_pos, dst, n, kFeMainPatches, std::size(kFeMainPatches));
+    }
+}
+
 // pages is the FILE_SEGMENT_ELEMENT array for scatter and gather, 0 for one buffer
 static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
     uint32_t h = a[0], event = a[1], apc = a[2], apc_ctx = a[3], iosb = a[4], buf = a[5], len = a[6], off = a[7];
@@ -639,6 +739,7 @@ static uint32_t Transfer(const Args& a, bool write, uint32_t pages) {
         size_t done = f->entry ? MountedDisc()->Read(*f->entry, pos + n, HostPtr(at), chunk)
                       : write  ? std::fwrite(HostPtr(at), 1, chunk, f->fp)
                                : std::fread(HostPtr(at), 1, chunk, f->fp);
+        if (!write && done > 0) PatchTouchUiFile(f->xbox, pos + n, HostPtr(at), done);
         n += uint32_t(done);
         if (done < chunk) break;
     }
