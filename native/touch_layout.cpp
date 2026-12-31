@@ -19,7 +19,7 @@ bool Layout::Visible(Control id, TouchMode mode, bool editing) const {
     if (!editing && (hidden || places[id].hidden)) return false;
     if (mode == TouchMode::Title) return id == Ok;
     if (id == Swap) return true;
-    if (!editing && id == Crashbreaker && crashbreaker_tap) return false;
+    if (id == Crashbreaker) return false;  // Handled by center-screen tap ("Tap the screen")
     const bool driving = mode == TouchMode::Driving;
     if (id == Stick) return driving ? analog : menu_analog;
     if (id == Left || id == Right) return driving && !analog;
@@ -103,9 +103,6 @@ void Layout::Load(const std::filesystem::path& path) {
         if (key == "menu_analog") menu_analog = value != 0;
         if (key == "controls_hidden") hidden = value != 0;
         if (key == "snap") snap = value != 0;
-        if (key == "auto_gas") auto_gas = value != 0;
-        if (key == "floating_stick") floating_stick = value != 0;
-        if (key == "crashbreaker_tap") crashbreaker_tap = value != 0;
         if (!key.starts_with("control.")) continue;
         float y, r;
         int hide;
@@ -123,10 +120,8 @@ bool Layout::Save(const std::filesystem::path& path) const {
     tmp += ".tmp";
     std::ofstream out(tmp);
     out << "# Revenge touch controls: center x, center y, half-height, hidden\n"
-        << "layout_version = 7\nopacity = " << opacity / 100.f << "\nanalog_stick = " << analog
-        << "\nmenu_analog = " << menu_analog << "\ncontrols_hidden = " << hidden << "\nsnap = " << snap
-        << "\nauto_gas = " << auto_gas << "\nfloating_stick = " << floating_stick
-        << "\ncrashbreaker_tap = " << crashbreaker_tap << '\n';
+        << "layout_version = 8\nopacity = " << opacity / 100.f << "\nanalog_stick = " << analog
+        << "\nmenu_analog = " << menu_analog << "\ncontrols_hidden = " << hidden << "\nsnap = " << snap << '\n';
     for (int i = 0; i < Count; ++i) {
         const auto& p = places[i];
         out << "control." << buttons[i].id << " = " << p.x << ", " << p.y << ", " << p.radius << ", " << p.hidden << '\n';
@@ -137,28 +132,26 @@ bool Layout::Save(const std::filesystem::path& path) const {
     return false;
 }
 
+// Minimalist 462x136dp floating card matching mc3dr's compact proportions.
 Toolbar::Toolbar(Point screen, Point position) {
-    scale = std::min((screen.x - 12) / 520, screen.y / 420);
-    const float w = 520 * scale, h = 216 * scale;
-    panel = {std::clamp(position.x - w / 2, 6.f, screen.x - w - 6),
-             std::clamp(position.y, 6.f, screen.y - h - 6), w, h};
-    auto rect = [&](float x, float y, float width, float height = 44) {
+    scale = std::max(0.5f, std::min(screen.x / 820.f, screen.y / 375.f));
+    const float w = 462.f * scale, h = 136.f * scale;
+    panel = {std::clamp(position.x - w / 2, 6.f * scale, screen.x - w - 6.f * scale),
+             std::clamp(position.y, 6.f * scale, screen.y - h - 6.f * scale), w, h};
+    auto rect = [&](float x, float y, float width, float height = 38.f) {
         return Rect{panel.x + scale * x, panel.y + scale * y, scale * width, scale * height};
     };
-    grip = rect(8, 8, 44, 200);
-    tools[Smaller] = rect(60, 8, 46);
-    tools[Larger] = rect(112, 8, 46);
-    tools[Snap] = rect(164, 8, 108);
-    tools[Hide] = rect(278, 8, 112);
-    tools[Page] = rect(396, 8, 116);
-    tools[Opacity] = rect(60, 60, 452);
-    track = rect(160, 79, 276, 6);
-    tools[AutoGas] = rect(60, 112, 146);
-    tools[FloatStick] = rect(212, 112, 146);
-    tools[CrashTap] = rect(364, 112, 148);
-    tools[Reset] = rect(60, 164, 146);
-    tools[Cancel] = rect(212, 164, 146);
-    tools[Save] = rect(364, 164, 148);
+    grip = rect(8.f, 8.f, 44.f, 120.f);
+    tools[Smaller] = rect(60.f, 8.f, 36.f);
+    tools[Larger] = rect(102.f, 8.f, 36.f);
+    tools[Snap] = rect(144.f, 8.f, 92.f);
+    tools[Hide] = rect(242.f, 8.f, 110.f);
+    tools[Page] = rect(358.f, 8.f, 96.f);
+    tools[Opacity] = rect(60.f, 50.f, 394.f, 36.f);
+    track = rect(147.f, 65.f, 248.f, 6.f);
+    tools[Reset] = rect(60.f, 90.f, 126.f);
+    tools[Cancel] = rect(194.f, 90.f, 126.f);
+    tools[Save] = rect(328.f, 90.f, 126.f);
 }
 
 }  // namespace touch

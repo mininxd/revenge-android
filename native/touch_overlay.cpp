@@ -63,60 +63,50 @@ void Editor(const View& v, std::vector<Quad>& out) {
     const auto& layout = v.layout;
     const bool selected = v.selected != Count;
     const bool optional = selected && buttons[v.selected].optional;
-    const char* hide = optional ? (layout.places[v.selected].hidden ? "Show" : "Hide") :
-                                  (layout.hidden ? "Show all" : "Hide all");
+    const char* hide = optional ? (layout.places[v.selected].hidden ? "SHOW CTRL" : "HIDE CTRL") :
+                                  (layout.hidden ? "SHOW ALL" : "HIDE ALL");
     const char* labels[ToolCount] = {
-        "-", "+", layout.snap ? "Snap on" : "Snap off", hide,
-        v.mode == TouchMode::Menu ? "Menu" : "In game", "Opacity",
-        layout.auto_gas ? "Auto-gas on" : "Auto-gas off",
-        layout.floating_stick ? "Float stick on" : "Float stick off",
-        layout.crashbreaker_tap ? "CB tap on" : "CB tap off",
-        "Reset", "Cancel", "Save"};
-    Panel(out, bar.panel, 12 * s, .105f, .96f, 1.5f * s, .8f);
-    Panel(out, bar.grip, 7 * s, .23f, 1);
+        "-", "+", layout.snap ? "SNAP ON" : "SNAP OFF", hide,
+        v.mode == TouchMode::Menu ? "MENU" : "IN GAME", "OPACITY", "RESET", "CANCEL", "SAVE"};
+    Panel(out, bar.panel, 10 * s, .085f, .92f, 1.25f * s, .65f);
+    Panel(out, bar.grip, 6 * s, .18f, .95f);
     const Point grip = bar.grip.Center();
-    for (int i = -1; i <= 1; ++i) Panel(out, Around({grip.x, grip.y + 10 * s * i}, 23 * s, 3 * s), s, 1, 1);
+    for (int i = -1; i <= 1; ++i) Panel(out, Around({grip.x, grip.y + 8 * s * i}, 20 * s, 2.5f * s), s, 1, .92f);
     for (int i = 0; i < ToolCount; ++i) {
         const auto& b = bar.tools[i];
         const bool disabled = (i == Smaller || i == Larger) && !selected;
         const bool focus = v.focus == i;
         if (i != Opacity || focus) {
-            Panel(out, b, 7 * s, i == Save ? 1.f : focus ? .34f : .16f, 1, (focus ? 3.f : 1.25f) * s,
-                  focus ? 1.f : disabled ? .36f : .69f);
+            Panel(out, b, 6 * s, i == Save ? 1.f : focus ? .30f : .13f, .92f, (focus ? 2.25f : 1.1f) * s,
+                  focus ? 1.f : disabled ? .28f : .55f);
         }
     }
-    Panel(out, bar.track, 3 * s, .47f, 1);
+    Panel(out, bar.track, 3 * s, .42f, 1);
     auto fill = bar.track;
     fill.w *= (layout.opacity - 10) / 90.f;
     Panel(out, fill, 3 * s, 1, 1);
-    Panel(out, Around({fill.x + fill.w, fill.Center().y}, 18 * s, 18 * s), 9 * s, 1, 1);
-    const float label_y = bar.panel.y + bar.panel.h + 35 * s < v.screen.y ?
-                              bar.panel.y + bar.panel.h + 17 * s : bar.panel.y - 17 * s;
+    Panel(out, Around({fill.x + fill.w, fill.Center().y}, 14 * s, 14 * s), 7 * s, 1, 1);
+    const float label_y = bar.panel.y + bar.panel.h + 26 * s < v.screen.y ?
+                              bar.panel.y + bar.panel.h + 13 * s : bar.panel.y - 13 * s;
     const Point label{bar.panel.Center().x, label_y};
-    Panel(out, Around(label, 384 * s, 29 * s), 5 * s, .1f, .94f);
+    Panel(out, Around(label, 300 * s, 22 * s), 5 * s, .085f, .90f);
     // Emit all toolbar text after all SDF panels so Vulkan executes 1 SDF run + 1 atlas run.
     char percent[8];
     std::snprintf(percent, sizeof(percent), "%d%%", layout.opacity);
-    Text(out, {bar.track.x - 55 * s, bar.track.Center().y}, 19 * s, "Opacity");
-    Text(out, {bar.track.x + bar.track.w + 43 * s, bar.track.Center().y}, 19 * s, percent);
+    Text(out, {bar.track.x - 44 * s, bar.track.Center().y}, 12.5f * s, "OPACITY");
+    Text(out, {bar.track.x + bar.track.w + 32 * s, bar.track.Center().y}, 12.5f * s, percent);
     for (int i = 0; i < ToolCount; ++i) {
         if (i == Opacity) continue;
         const bool size = i == Smaller || i == Larger;
-        const bool compact = i == AutoGas || i == FloatStick || i == CrashTap;
-        Text(out, bar.tools[i].Center(), (size ? 30 : compact ? 15.5f : 19) * s, labels[i],
-             size && !selected ? .55f : 1.f, i == Save ? .1f : 1.f);
+        Text(out, bar.tools[i].Center(), (size ? 22.f : 12.2f) * s, labels[i],
+             size && !selected ? .45f : 1.f, i == Save ? .08f : 1.f);
     }
-    const char* hint = selected ? buttons[v.selected].label : "Drag a button or pinch to resize";
+    const char* hint = selected ? buttons[v.selected].label : "Drag button or pinch to resize";
     if (v.selected == Gas) hint = "Gas + Action (RT + A)";
-    if (v.selected == Crashbreaker)
-        hint = layout.crashbreaker_tap ? "CB tap on: tap center screen (x2-x4 B)" : "Crashbreaker (B)";
     if (v.selected == Boost) hint = "Boost / Launch / Impact Time (A)";
-    if (v.focus == AutoGas) hint = "Hold gas automatically while driving";
-    if (v.focus == FloatStick) hint = "Center analog stick where thumb touches";
-    if (v.focus == CrashTap) hint = "Tap center screen for multiplied B pulses";
     if (layout.hidden && !optional) hint = "Controls hidden after Save";
     if (v.save_error) hint = "Cannot save adjustable.cfg. Retry or cancel.";
-    Text(out, label, 17 * s, hint);
+    Text(out, label, 11.8f * s, hint);
 }
 
 }  // namespace
@@ -215,22 +205,18 @@ void Draw(const View& v, std::vector<Quad>& out) {
         const auto id = Control(i);
         if (!v.layout.Visible(id, v.mode, v.editing)) continue;
         auto b = v.layout.Bounds(id, v.screen);
-        if (id == Stick && v.stick_floating && !v.editing) b = Around(v.stick_origin, b.w, b.h);
         const bool selected = v.editing && v.selected == id;
         const bool hidden = v.editing && v.layout.places[i].hidden;
-        const bool auto_gas = id == Gas && v.auto_gas_active && !v.held[i];
         float opacity = v.layout.opacity * .01f;
         if (id == Settings) opacity = std::max(.72f, opacity);
         if (hidden) opacity = .33f;
-        if (auto_gas) opacity = std::max(.82f, opacity);
         if (selected || v.held[i]) opacity = 1;
         opacity *= v.fade;
         float tr = 1.f, tg = 1.f, tb = 1.f;
-        if (!v.editing && (v.held[i] || auto_gas)) {
+        if (!v.editing && v.held[i]) {
             if (id == Boost) { tr = 1.f; tg = .72f; tb = .28f; }
             else if (id == Brake || id == Drift) { tr = 1.f; tg = .42f; tb = .36f; }
             else if (id == Gas) { tr = .58f; tg = 1.f; tb = .72f; }
-            else if (id == Crashbreaker) { tr = 1.f; tg = .62f; tb = .18f; }
         }
         if (v.held[i] && id != Stick) b = Around(b.Center(), b.w * .92f, b.h * .92f);
         if (buttons[i].icon) {
@@ -248,14 +234,10 @@ void Draw(const View& v, std::vector<Quad>& out) {
         }
         if (hidden) Text(out, {b.Center().x, b.y + b.h - .06f * b.h}, .18f * b.h, "Hidden");
     }
-    if (!v.editing && v.mode == TouchMode::Driving && v.layout.crashbreaker_tap && v.cb_ripple > 0.f) {
-            const float r = h * (.085f + .095f * (1.f - v.cb_ripple));
-            const float a = v.cb_ripple * v.fade;
-            Sprite(out, Around(v.cb_tap_pos, 2 * r, 2 * r), icons[Crashbreaker], a, 1.f, .62f, .18f);
-            char mult[8];
-            std::snprintf(mult, sizeof(mult), "x%d", v.cb_multiplier);
-            Text(out, {v.cb_tap_pos.x, std::max(h * .03f, v.cb_tap_pos.y - r * 1.15f)}, h * .042f, mult, a);
-        }
+    if (!v.editing && v.mode == TouchMode::Driving && v.cb_ripple > 0.f) {
+        const float lift = h * .045f * (1.f - v.cb_ripple);
+        Text(out, {v.cb_tap_pos.x, std::max(h * .04f, v.cb_tap_pos.y - lift)}, h * .038f, "Tap the screen", v.cb_ripple * v.fade);
+    }
     if (v.editing) Editor(v, out);
 }
 

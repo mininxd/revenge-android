@@ -138,7 +138,8 @@ int main(int argc, char** argv) {
     assert(LoadSkin(atlas, width, height));
     assert(atlas.size() == size_t(width) * height);  // 1-byte-per-pixel R8 alpha atlas
     assert(!defaults.places[Drift].hidden);  // adjustable.cfg default has brake_tap visible
-    assert(defaults.crashbreaker_tap && !defaults.Visible(Crashbreaker, TouchMode::Driving, false));
+    assert(!defaults.Visible(Crashbreaker, TouchMode::Driving, false));
+    assert(!defaults.Visible(Crashbreaker, TouchMode::Driving, true));
     SetSkinReady(true);
     assert(Frame().empty());
     Context(TouchMode::LockedMovie, 6, true, true, true);
@@ -167,6 +168,23 @@ int main(int argc, char** argv) {
         now += 60;
         assert(!Poll().buttons && !Poll().analog[0]);
     }
+    // Direct menu UI touch: tap empty space confirms (A), sliding scrolls D-pad continuously
+    Tap({screen.x * .5f, screen.y * .4f});
+    assert(Poll().analog[0] == 255);
+    now += 60;
+    assert(!Poll().analog[0]);
+    Finger(SDL_EVENT_FINGER_DOWN, 5, {screen.x * .5f, screen.y * .5f});
+    Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f, screen.y * .5f + 80});
+    assert(Poll().buttons == kDown);
+    now += 60;
+    Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f, screen.y * .5f + 160});
+    assert(Poll().buttons == kDown);
+    now += 60;
+    Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f + 90, screen.y * .5f + 160});
+    assert(Poll().buttons == kRight);
+    Finger(SDL_EVENT_FINGER_UP, 5, {screen.x * .5f + 90, screen.y * .5f + 160});
+    now += 60;
+    assert(!Poll().buttons && !Poll().analog[0]);
     Context(TouchMode::Menu, 0x0C, true, true, true);
     Context(TouchMode::Movie, 0x52, true, true, true);
     Finger(SDL_EVENT_FINGER_DOWN, 1, {50, 60});
@@ -253,8 +271,6 @@ int main(int argc, char** argv) {
     const auto ToolTap = [&](Tool t) { Tap(toolbar.tools[t].Center()); };
     ToolTap(Page);
     ToolTap(Snap);
-    ToolTap(AutoGas);
-    ToolTap(FloatStick);
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Ok));
     Finger(SDL_EVENT_FINGER_MOTION, 1, {1370, 905});
     Finger(SDL_EVENT_FINGER_UP, 1, {1370, 905});
@@ -265,33 +281,12 @@ int main(int argc, char** argv) {
     const auto file = temp / "adjustable.cfg";
     Layout saved;
     saved.Load(file);
-    assert(!saved.analog && !saved.snap && saved.auto_gas && saved.floating_stick && saved.crashbreaker_tap && saved.opacity == 55);
+    assert(!saved.analog && !saved.snap && saved.opacity == 55);
     assert(std::abs(saved.places[Ok].x * screen.x - 1370) < .1 && saved.places[Ok].radius > defaults.places[Ok].radius);
-    // Auto-gas engages RT+A during driving and yields to Brake
-    assert(Poll().analog[7] == 255 && Poll().analog[0] == 255);
-    Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Brake));
-    assert(Poll().analog[6] == 255 && Poll().analog[7] == 0 && Poll().analog[0] == 0);
-    Finger(SDL_EVENT_FINGER_UP, 1, Center(Brake));
-    now += 60;
-    assert(Poll().analog[7] == 255 && Poll().analog[0] == 255);
-    // Turn Auto-gas off for the remaining checks
-    Tap(Center(Settings));
-    ToolTap(AutoGas);
-    ToolTap(Save);
-    // Floating stick spawns on empty left half and respects deadzone
-    Tap(Center(Swap));  // back to analog stick mode
-    Finger(SDL_EVENT_FINGER_DOWN, 4, {120, 420});
-    assert(Poll().lx == 0 && Poll().ly == 0);
-    Finger(SDL_EVENT_FINGER_MOTION, 4, {230, 420});
-    assert(Poll().lx > 0 && Poll().lx < 12000 && std::abs(Poll().ly) < 500);
-    Finger(SDL_EVENT_FINGER_MOTION, 4, {340, 420});
-    assert(Poll().lx > 25000 && std::abs(Poll().ly) < 500);
-    Finger(SDL_EVENT_FINGER_UP, 4, {340, 420});
-    Tap(Center(Swap));  // back to left/right buttons for Reset/Cancel test
     Tap(Center(Settings));
     ToolTap(Reset);
     ToolTap(Cancel);
-    assert(closed == 3);
+    assert(closed == 2);
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Left));
     assert(Poll().lx == -32767);
     ClearAllInputs();

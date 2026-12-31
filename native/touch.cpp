@@ -56,7 +56,7 @@ void Draw(const View& view, std::vector<Quad>& out);
 
 namespace {
 
-enum class Role { Button, Skip, Tool, Toolbar, Drag, Pinch };
+enum class Role { Button, Skip, MenuDirect, Tool, Toolbar, Drag, Pinch };
 
 struct Finger {
     SDL_FingerID id;
@@ -68,6 +68,7 @@ struct Finger {
     Tool tool = ToolCount;
     Point offset{};
     float distance = 0, radius = 0;
+    bool swiped = false;
 };
 
 // SDL writes finger state; the game and the XAPI device poller both read it.
@@ -104,11 +105,8 @@ void Clear() {
     pulse.fill(0);
     view.held.fill(false);
     view.stick = {};
-    view.stick_floating = false;
-    view.auto_gas_active = false;
     view.skip = 0;
     view.cb_ripple = 0;
-    view.cb_multiplier = 1;
     skip_until = 0;
     skip_sent = false;
     cb_pulses_remaining = 0;
@@ -193,12 +191,6 @@ void Activate(Tool tool) {
             if (id != Count && buttons[id].optional) view.layout.places[id].hidden ^= true;
             else view.layout.hidden ^= true;
             break;
-        case AutoGas: view.layout.auto_gas = !view.layout.auto_gas; break;
-        case FloatStick: view.layout.floating_stick = !view.layout.floating_stick; break;
-        case CrashTap:
-            view.layout.crashbreaker_tap = !view.layout.crashbreaker_tap;
-            if (view.layout.crashbreaker_tap && view.selected == Crashbreaker) view.selected = Count;
-            break;
         case Reset:
             view.layout = Layout{};
             view.selected = Count;
@@ -260,10 +252,27 @@ void Move(Finger& f, Point p) {
             view.layout.Move(f.button, {p.x - f.offset.x, p.y - f.offset.y}, view.screen);
         }
     }
+    if (f.role == Role::MenuDirect) {
+        const float step = std::max(36.f, view.screen.y * .055f);
+        const float dx = p.x - f.offset.x, dy = p.y - f.offset.y;
+        const uint64_t now = SDL_GetTicks();
+        if (std::abs(dx) >= step && std::abs(dx) >= std::abs(dy)) {
+            pulse[dx > 0 ? DRight : DLeft] = now + 45;
+            f.offset.x = p.x;
+            f.offset.y = p.y;
+            f.swiped = true;
+        } else if (std::abs(dy) >= step) {
+            pulse[dy > 0 ? Down : Up] = now + 45;
+            f.offset.x = p.x;
+            f.offset.y = p.y;
+            f.swiped = true;
+        }
+        return;
+    }
     if (f.role != Role::Button) return;
     if (f.button == Stick) {
-        Rect b = view.layout.Bounds(Stick, view.screen);
-        const Point c = view.stick_floating ? view.stick_origin : b.Center();
+        const Rect b = view.layout.Bounds(Stick, view.screen);
+        const Point c = b.Center();
         const float dx = p.x - c.x, dy = c.y - p.y;
         const float len = std::hypot(dx, dy);
         if (len <= 1e-4f) {
@@ -317,7 +326,6 @@ void TriggerCrashbreakerTap(Point p, uint64_t now) {
     }
     cb_pulses_remaining = std::min(cb_pulses_remaining + mult, kCbMaxQueued);
     view.cb_tap_pos = p;
-    view.cb_multiplier = mult;
     view.cb_ripple = 1.f;
 }
 
@@ -337,40 +345,38 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
         const bool has_stick = std::any_of(fingers.begin(), fingers.end(), [](const Finger& other) {
             return other.button == Stick;
         });
-        bool spawned_floating = false;
-        if (f.button == Count && current == TouchMode::Driving && !view.layout.hidden) {
-            if (view.layout.analog && view.layout.floating_stick && !has_stick &&
-                p.x < view.screen.x * .48f && p.y > view.screen.y * .20f) {
-                f.button = Stick;
-                const Rect b = view.layout.Bounds(Stick, view.screen);
-                view.stick_origin = {std::clamp(p.x, b.w * .5f + 2, view.screen.x - b.w * .5f - 2),
-                                     std::clamp(p.y, b.h * .5f + 2, view.screen.y - b.h * .5f - 2)};
-                view.stick_floating = true;
-                view.stick = {};
-                spawned_floating = true;
-            } else if (view.layout.crashbreaker_tap && InCrashbreakerZone(p)) {
+        if (f.button == Count) {
+            if (current == TouchMode::Driving && !view.layout.hidden && InCrashbreakerZone(p)) {
                 TriggerCrashbreakerTap(p, now);
                 return;
             }
+            if ((current == TouchMode::Menu || current == TouchMode::Title) && !view.layout.hidden) {
+                // Direct menu UI touch: tap to confirm, slide to scroll continuously.
+                f.role = Role::MenuDirect;
+                f.offset = p;
+                fingers.push_back(f);
+                return;
+            }
+            return;
         }
-        if (f.button == Count) return;
         if (f.button == Stick && has_stick) return;
         // The XAPI connection poller also calls Poll. Keep brief taps observable
         // for a game frame instead of consuming them on the first host poll.
         if (buttons[f.button].HasInput() && f.button != Drift) pulse[f.button] = now + 40;
         if (f.button == Drift) pulse[Drift] = now + 86;
-        fingers.push_back(f);
-        if (!spawned_floating) Move(fingers.back(), p);
-        return;
     }
     fingers.push_back(f);
     Move(fingers.back(), p);
 }
 
 void Release(Finger f, Point p, bool canceled) {
-    if (f.button == Stick) {
-        view.stick = {};
-        view.stick_floating = false;
+    if (f.button == Stick) view.stick = {};
+    if (f.role == Role::MenuDirect) {
+        if (!canceled && !f.swiped) {
+            const uint64_t now = SDL_GetTicks();
+            if (now - f.down <= 400) pulse[Ok] = now + 50;
+        }
+        return;
     }
     if (f.role == Role::Tool) view.focus = ToolCount;
     if (f.role == Role::Drag || f.role == Role::Pinch) {
@@ -405,8 +411,6 @@ void UpdateHeld(uint64_t now) {
         if (f.role == Role::Button && f.chord != Count && f.chord != Drift) view.held[f.chord] = true;
         if (f.role == Role::Skip) view.skip = std::max(view.skip, std::min(1.f, float(now - f.down) / kHoldMs));
     }
-    view.auto_gas_active = !view.editing && !view.layout.hidden && view.layout.auto_gas &&
-                           current == TouchMode::Driving && !view.held[Brake] && !view.held[Drift];
     while (cb_pulses_remaining > 0 && now >= cb_phase_start + kCbPhaseMs) {
         cb_phase_start += kCbPhaseMs;
         if (cb_active) {
@@ -546,7 +550,6 @@ void Apply(int port, input::Pad& pad) {
         if (current == TouchMode::Title && i == Ok) pad.buttons |= kStart;
         else apply_mask(buttons[i].analog_mask, buttons[i].digital_mask);
     }
-    if (view.auto_gas_active) apply_mask(buttons[Gas].analog_mask, buttons[Gas].digital_mask);
     if (current == TouchMode::Driving && cb_active) pad.analog[1] = 255;
     if (view.held[Left] != view.held[Right]) pad.lx = view.held[Left] ? -32767 : 32767;
     if (view.held[Stick]) {

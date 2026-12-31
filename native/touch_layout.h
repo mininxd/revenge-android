@@ -78,9 +78,6 @@ struct Layout {
     bool menu_analog = false;
     bool hidden = false;
     bool snap = true;
-    bool auto_gas = false;
-    bool floating_stick = false;
-    bool crashbreaker_tap = true;
     int opacity = 75;
 
     Layout();
@@ -93,9 +90,7 @@ struct Layout {
     bool Save(const std::filesystem::path& path) const;
 };
 
-enum Tool {
-    Smaller, Larger, Snap, Hide, Page, Opacity, AutoGas, FloatStick, CrashTap, Reset, Cancel, Save, ToolCount
-};
+enum Tool { Smaller, Larger, Snap, Hide, Page, Opacity, Reset, Cancel, Save, ToolCount };
 
 struct Toolbar {
     Rect panel, grip, track;
@@ -107,18 +102,15 @@ struct Toolbar {
 struct View {
     Layout layout;
     TouchMode mode = TouchMode::Loading;
-    Point screen{}, stick{}, toolbar{}, stick_origin{}, cb_tap_pos{};
+    Point screen{}, stick{}, toolbar{}, cb_tap_pos{};
     std::array<bool, Count> held{};
     Control selected = Count;
     Tool focus = ToolCount;
     bool editing = false;
     bool save_error = false;
-    bool stick_floating = false;
-    bool auto_gas_active = false;
     float fade = 1;
     float skip = 0;
     float cb_ripple = 0;
-    int cb_multiplier = 1;
 };
 
 }  // namespace touch
