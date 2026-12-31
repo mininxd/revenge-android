@@ -168,7 +168,8 @@ X86_FUNC(sub_0007F9D0) {
         LOGI("apt: skipped missing icon/movie '%s' (key='%s')", full.c_str(), key.c_str());
     }
     if (out_va) {
-        X86_MEM32(out_va + 8u) = 5u;  // Mark loader node done/failed so sub_0024918D cleans it up.
+        // Keep state at 2 (not 3/4/5) so sub_00249B04 skips movie teardown on NULL [out_va + 0x10].
+        X86_MEM32(out_va + 8u) = 2u;
         ctx.esp = saved_esp;
         X86_PUSH32(out_va);
         X86_PUSH32(0u);
