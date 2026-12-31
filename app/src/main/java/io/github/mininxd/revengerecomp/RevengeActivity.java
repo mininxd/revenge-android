@@ -93,7 +93,7 @@ public class RevengeActivity extends SDLActivity {
     private static native int[] nativeGetGraphicsSettings();
     private static native void nativeApplyGraphicsSettings(
             int renderPercent, int fpsCap, boolean vsync, int aniso,
-            int presentMode, boolean fpsCounter, boolean touchControls);
+            int presentMode, int displayLogs, boolean touchControls);
     private static native void nativeSetGraphicsSettingsOpen(boolean open);
     public static native void nativeSetDriverPaths(String filesDir, String cacheDir, String nativeLibDir);
     public static native void nativeOnCustomDriverImported(
@@ -745,15 +745,14 @@ public class RevengeActivity extends SDLActivity {
             final int savedPresentMode = cur[4];
             final boolean savedTouchControls = cur[6] != 0;
 
+            final String[] logsLabels = {"Off", "Compact", "Full", "Debug"};
+            int logsIdx = Math.max(0, Math.min(cur[5], logsLabels.length - 1));
+            Spinner logsSpinner = addSpinnerRow(root, "Display Logs", logsLabels, logsIdx);
+
             CheckBox vsyncBox = new CheckBox(this);
             vsyncBox.setText("VSync");
             vsyncBox.setChecked(cur[2] != 0);
             root.addView(vsyncBox);
-
-            CheckBox fpsCounterBox = new CheckBox(this);
-            fpsCounterBox.setText("FPS Counter");
-            fpsCounterBox.setChecked(cur[5] != 0);
-            root.addView(fpsCounterBox);
 
             ScrollView scroll = new ScrollView(this);
             scroll.addView(root);
@@ -769,7 +768,7 @@ public class RevengeActivity extends SDLActivity {
                                     vsyncBox.isChecked(),
                                     anisoVals[anisoSpinner.getSelectedItemPosition()],
                                     savedPresentMode,
-                                    fpsCounterBox.isChecked(),
+                                    logsSpinner.getSelectedItemPosition(),
                                     savedTouchControls);
                             Toast.makeText(this, "Graphics settings saved", Toast.LENGTH_SHORT).show();
                         } catch (Throwable t) {

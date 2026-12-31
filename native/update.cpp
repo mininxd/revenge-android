@@ -84,7 +84,7 @@ Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeGetGraphicsSettings(J
         s.vsync ? 1 : 0,
         jint(s.aniso),
         jint(o.present_mode),
-        o.fps_counter ? 1 : 0,
+        jint(std::min<uint32_t>(o.display_logs, 3u)),
         o.touch_controls ? 1 : 0,
     };
     jintArray out = env->NewIntArray(7);
@@ -95,7 +95,7 @@ Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeGetGraphicsSettings(J
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeApplyGraphicsSettings(
     JNIEnv*, jclass, jint render_percent, jint fps_cap, jboolean vsync,
-    jint aniso, jint present_mode, jboolean fps_counter, jboolean touch_controls) {
+    jint aniso, jint present_mode, jint display_logs, jboolean touch_controls) {
     app::Settings& s = app::Get();
     game::Options& o = game::Opt();
     s.render_percent = std::clamp<uint32_t>(uint32_t(render_percent), 30u, 200u);
@@ -103,7 +103,8 @@ Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeApplyGraphicsSettings
     s.vsync = vsync != JNI_FALSE;
     s.aniso = uint32_t(std::clamp<jint>(aniso, 0, 16));
     o.present_mode = std::min<uint32_t>(uint32_t(std::max<jint>(0, present_mode)), 6u);
-    o.fps_counter = fps_counter != JNI_FALSE;
+    o.display_logs = std::min<uint32_t>(uint32_t(std::max<jint>(0, display_logs)), 3u);
+    o.fps_counter = o.display_logs != 0u;
     o.touch_controls = touch_controls != JNI_FALSE;
     if (s.fps_cap >= 30u) o.dynamic_target_fps = s.fps_cap;
     app::Save();

@@ -39,6 +39,32 @@ void logx::Write(Level, const char* fmt, ...) {
 }
 void input::NotifyOverlayClosed() { ++closed; }
 bool host::Foreground() { return true; }
+host::DisplayLogsSnapshot host::GetDisplayLogs() {
+    DisplayLogsSnapshot s{};
+    s.fps = 60.f;
+    s.p1_low_fps = 55.f;
+    s.frame_ms = 16.6f;
+    s.cpu_percent = 40.f;
+    s.gpu_percent = 55.f;
+    s.draws = 120;
+    s.vertices = 45200;
+    s.culled = 18;
+    s.render_pct = 100;
+    s.render_w = 1920;
+    s.render_h = 1080;
+    s.ram_used_mb = 1024;
+    s.ram_total_mb = 4096;
+    s.tex_count = 32;
+    s.obj_hit_pct = 88;
+    s.app_version = "1.0.1";
+    s.build_commit = "test";
+    s.vulkan_api = "Vulkan 1.1";
+    s.android_ver = "Android 14";
+    s.device_name = "TestDevice";
+    s.cpu_name = "ARM64";
+    s.gpu_name = "TestGPU";
+    return s;
+}
 game::Options& game::Opt() {
     static Options options;
     return options;
@@ -131,6 +157,7 @@ static void CheckLayouts() {
 int main(int argc, char** argv) {
     assert(argc == 2);
     temp = argv[1];
+    game::Opt().display_logs = 0;
     CheckLayouts();
     Init();
     uint32_t width, height;
@@ -235,6 +262,14 @@ int main(int argc, char** argv) {
     assert(Poll().analog[1] == 255);
     Context(TouchMode::Menu, 0x1D, false, true, false, true);
     assert(!Poll().analog[0] && !Poll().analog[1] && !Poll().lx);
+    // Display Logs overlay renders in Compact (1), Full (2), Debug (3) and stays hidden when Off (0)
+    const size_t base_quads = Frame().size();
+    for (uint32_t m : {1u, 2u, 3u}) {
+        game::Opt().display_logs = m;
+        assert(Frame().size() > base_quads);
+    }
+    game::Opt().display_logs = 0;
+    assert(Frame().size() == base_quads);
     // Pending post-event / dialog / loading IDs classify immediately even before menu flag flips
     Context(TouchMode::Menu, 0x53, false, false, false, false, 0x19);
     Context(TouchMode::Menu, 0x53, false, false, false, false, 0x2B);
@@ -256,7 +291,7 @@ int main(int argc, char** argv) {
     const auto gas_b = defaults.Bounds(Gas, screen);
     const auto drift_b = defaults.Bounds(Drift, screen);
     assert(drift_b.y + drift_b.h <= gas_b.y);
-    // mc3dr-style swipe-up Auto-Gas: lock on release, cancel via lock circle, Gas tap, or 200ms Brake
+    // mc3dr-style swipe-up Auto-Gas: lock on release, cancel via lock circle or Gas tap (Brake must NOT cancel)
     const AutoGasTarget ag = ComputeAutoGasTarget(defaults, screen);
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
     Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
@@ -264,6 +299,13 @@ int main(int argc, char** argv) {
     Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
     now += 64;
     assert(Poll().analog[7] == 255);  // Auto-Gas stays locked with no fingers down
+    Finger(SDL_EVENT_FINGER_DOWN, 2, Center(Brake));
+    assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);  // Brake temporarily overrides Gas
+    now += 350;
+    assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);
+    Finger(SDL_EVENT_FINGER_UP, 2, Center(Brake));
+    now += 64;
+    assert(Poll().analog[7] == 255);  // Releasing Brake resumes Auto-Gas (NOT cancelled)
     Tap({ag.cx, ag.cy});
     now += 64;
     assert(Poll().analog[7] == 0);    // Tapping lock circle cancels Auto-Gas
@@ -272,13 +314,9 @@ int main(int argc, char** argv) {
     Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
     now += 64;
     assert(Poll().analog[7] == 255);
-    Finger(SDL_EVENT_FINGER_DOWN, 2, Center(Brake));
-    assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);
-    now += 220;
-    assert(Poll().analog[6] == 255);
-    Finger(SDL_EVENT_FINGER_UP, 2, Center(Brake));
+    Tap(Center(Gas));
     now += 64;
-    assert(Poll().analog[7] == 0);    // Holding Brake >=200ms cancels Auto-Gas
+    assert(Poll().analog[7] == 0);    // Tapping Gas cancels Auto-Gas
     Tap(Center(Swap));  // back to arrow steering (default)
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Left));
     assert(Poll().lx == -32767);

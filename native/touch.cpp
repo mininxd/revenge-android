@@ -53,6 +53,7 @@ std::u16string TakeChars() { return {}; }
 namespace touch {
 
 void Draw(const View& view, std::vector<Quad>& out);
+void DrawDisplayLogs(const View& view, uint32_t mode, bool touch_visible, std::vector<Quad>& out);
 
 namespace {
 
@@ -97,12 +98,10 @@ uint64_t cb_last_tap = 0;
 uint64_t cb_phase_start = 0;
 bool cb_active = false;
 bool auto_gas = false;
-uint64_t auto_gas_brake_start_ms = 0;
 constexpr uint64_t kHoldMs = 850;
 constexpr uint64_t kCbPhaseMs = 36;
 constexpr uint64_t kCbStreakWindowMs = 750;
 constexpr uint64_t kCbRippleMs = 450;
-constexpr uint64_t kAutoGasBrakeCancelMs = 200;
 constexpr uint64_t kAutoGasHoldLockMs = 140;
 constexpr int kCbMaxQueued = 8;
 
@@ -126,7 +125,6 @@ void Clear() {
     cb_phase_start = 0;
     cb_active = false;
     auto_gas = false;
-    auto_gas_brake_start_ms = 0;
 }
 
 float Alpha(uint64_t now) {
@@ -374,7 +372,6 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
             const float hit_r = ag.r * 1.45f;
             if (dx * dx + dy * dy <= hit_r * hit_r) {
                 auto_gas = false;
-                auto_gas_brake_start_ms = 0;
                 return;
             }
         }
@@ -397,7 +394,6 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
         if (f.button == Stick && has_stick) return;
         if (current == TouchMode::Driving && f.button == Gas && auto_gas) {
             auto_gas = false;
-            auto_gas_brake_start_ms = 0;
         }
         f.from_gas = (f.button == Gas);
         f.arrow_slide = f.button == Left || f.button == Right || (f.button >= Up && f.button <= DRight);
@@ -438,7 +434,6 @@ void Release(Finger f, Point p, bool canceled) {
     } else if (f.role == Role::Button && f.button != Count) {
         if (current == TouchMode::Driving && f.from_gas && f.gas_armed) {
             auto_gas = true;
-            auto_gas_brake_start_ms = 0;
         }
         if (view.layout.Bounds(f.button, view.screen).Contains(p)) {
             if (f.button == Settings) Open();
@@ -461,24 +456,13 @@ void UpdateHeld(uint64_t now) {
             if (!auto_gas && !view.editing && !view.layout.hidden && current == TouchMode::Driving &&
                 f.gas_armed && f.gas_arm_ms != 0 && now >= f.gas_arm_ms + kAutoGasHoldLockMs) {
                 auto_gas = true;
-                auto_gas_brake_start_ms = 0;
             }
         }
         if (f.role == Role::Skip) view.skip = std::max(view.skip, std::min(1.f, float(now - f.down) / kHoldMs));
     }
-    if (!auto_gas || view.editing || view.layout.hidden || current != TouchMode::Driving) {
-        auto_gas_brake_start_ms = 0;
-    } else {
-        if (view.held[Brake]) {
-            if (auto_gas_brake_start_ms == 0) auto_gas_brake_start_ms = now;
-            else if (now - auto_gas_brake_start_ms >= kAutoGasBrakeCancelMs) {
-                auto_gas = false;
-                auto_gas_brake_start_ms = 0;
-            }
-        } else {
-            auto_gas_brake_start_ms = 0;
-        }
-        if (auto_gas && !view.held[Brake]) view.held[Gas] = true;
+    // Holding Brake temporarily overrides throttle without cancelling Auto-Gas.
+    if (auto_gas && !view.editing && !view.layout.hidden && current == TouchMode::Driving && !view.held[Brake]) {
+        view.held[Gas] = true;
     }
     view.auto_gas = auto_gas;
     view.gas_drag_up = drag_up;
@@ -631,8 +615,12 @@ void Apply(int port, input::Pad& pad) {
 }
 
 void BuildOverlay(std::vector<Quad>& out, float w, float h) {
-    if (!game::Opt().touch_controls || w < 64 || h < 64) return;
+    if (w < 64 || h < 64) return;
+    const uint32_t logs_mode = std::min<uint32_t>(game::Opt().display_logs, 3u);
+    const bool touch_enabled = game::Opt().touch_controls;
+    if (!touch_enabled && logs_mode == 0u) return;
     View snapshot;
+    bool draw_touch = false;
     {
         std::lock_guard guard(lock);
         if (!ready) return;
@@ -643,12 +631,14 @@ void BuildOverlay(std::vector<Quad>& out, float w, float h) {
             view.toolbar = {w / 2, h * .18f};
         }
         const auto now = SDL_GetTicks();
-        view.fade = Alpha(now);
-        if (view.fade == 0 || view.mode == TouchMode::Loading || view.mode == TouchMode::LockedMovie) return;
-        UpdateHeld(now);
+        view.fade = touch_enabled ? Alpha(now) : 0.f;
+        draw_touch = touch_enabled && view.fade > 0.f &&
+                     view.mode != TouchMode::Loading && view.mode != TouchMode::LockedMovie;
+        if (draw_touch) UpdateHeld(now);
         snapshot = view;
     }
-    Draw(snapshot, out);
+    if (draw_touch) Draw(snapshot, out);
+    if (logs_mode != 0u) DrawDisplayLogs(snapshot, logs_mode, draw_touch && !snapshot.editing, out);
 }
 
 bool Firing() { return false; }

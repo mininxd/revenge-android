@@ -4,6 +4,7 @@
 #include <lunasvg.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -41,6 +42,31 @@ void ColorPanel(std::vector<Quad>& out, Rect b, float radius,
                 float border = 0, float er = 1, float eg = 1, float eb = 1, float edge_alpha = 1) {
     out.push_back({b.x, b.y, b.x + b.w, b.y + b.h, 0, 0, 0, 0, r, g, bl, alpha,
                    radius, border, er, eg, eb, edge_alpha, 1});
+}
+
+float TextWidth(float height, std::string_view label) {
+    const float scale = height / kFontSize;
+    float w = 0;
+    for (unsigned char ch : label) {
+        if (ch < 32 || ch > 126) continue;
+        w += font[ch - 32].xadvance * scale;
+    }
+    return w;
+}
+
+void TextLeft(std::vector<Quad>& out, Point left_center, float height, std::string_view label,
+              float r = 1, float g = 1, float bl = 1, float alpha = 1) {
+    const float scale = height / kFontSize;
+    float x = left_center.x;
+    const auto& cap = font['H' - 32];
+    const float baseline = left_center.y - (cap.yoff + (cap.y1 - cap.y0) / 2.f) * scale;
+    for (unsigned char ch : label) {
+        if (ch < 32 || ch > 126) continue;
+        const auto& glyph = font[ch - 32];
+        const Rect uv{float(glyph.x0), float(glyph.y0 + kFontTop), float(glyph.x1 - glyph.x0), float(glyph.y1 - glyph.y0)};
+        if (uv.w) Sprite(out, {x + glyph.xoff * scale, baseline + glyph.yoff * scale, uv.w * scale, uv.h * scale}, uv, alpha, r, g, bl);
+        x += glyph.xadvance * scale;
+    }
 }
 
 void Text(std::vector<Quad>& out, Point center, float height, std::string_view label,
@@ -246,41 +272,56 @@ void Draw(const View& v, std::vector<Quad>& out) {
         const AutoGasTarget ag = ComputeAutoGasTarget(v.layout, v.screen);
         const float s = std::max(0.5f, std::min(w / 820.f, h / 375.f));
         const bool active = v.gas_armed || v.auto_gas;
-        const float play_opacity = std::min(1.f, v.layout.opacity * .01f + (v.auto_gas ? .30f : 0.f));
-        const float vis_a = v.fade * play_opacity;
-        const float cr = active ? .784f : 1.f;
-        const float cg = active ? .941f : 1.f;
-        const float cb = active ? .533f : 1.f;
+        // Match Gas button outline style and exact active mint-green tint (.58, 1.0, .72).
+        const float base_op = std::max(.32f, v.layout.opacity * .01f);
+        const float vis_a = v.fade * (active ? 1.f : base_op);
+        const float cr = active ? .58f : 1.f;
+        const float cg = active ? 1.f  : 1.f;
+        const float cb = active ? .72f : 1.f;
+        const float stroke = std::max(1.8f, 2.2f * s);
         if (v.gas_drag_up) {
             const float y_bot = ag.gy0 - 4.f * s;
             const float y_top = ag.cy + ag.r + 4.f * s;
             const float span = y_bot - y_top;
             if (span > 6.f * s) {
-                const float line_hw = std::max(1.4f, 1.8f * s);
+                const float line_hw = std::max(1.1f, 1.4f * s);
                 const float step = std::max(10.f * s, span / 5.f);
-                const float dash_len = step * .56f;
-                const float line_a = (active ? .92f : .68f) * vis_a;
+                const float dash_len = step * .52f;
+                const float line_a = (active ? .88f : .58f) * vis_a;
                 for (float y = y_top; y + 2.f * s < y_bot; y += step) {
                     const float y2 = std::min(y + dash_len, y_bot);
                     ColorPanel(out, {ag.cx - line_hw, y, line_hw * 2.f, y2 - y}, line_hw, cr, cg, cb, line_a);
                 }
             }
         }
-        const float fill_a = active ? std::min(1.f, vis_a * .98f) : (.16f * vis_a);
-        const float rim_a = (active ? .98f : .88f) * vis_a;
-        const float ring_th = std::max(2.6f, (active ? 3.2f : 2.6f) * s);
+        // Subtle translucent outline circle matching Gas SVG stroke aesthetic
+        const float fill_a = active ? (.22f * vis_a) : (.08f * vis_a);
         ColorPanel(out, {ag.cx - ag.r, ag.cy - ag.r, ag.r * 2.f, ag.r * 2.f}, ag.r,
-                   active ? cr : .04f, active ? cg : .05f, active ? cb : .08f, fill_a,
-                   ring_th, cr, cg, cb, rim_a);
-        const float bar_hw = ag.r * .44f;
-        const float bar_hh = std::max(1.8f, ag.r * .085f);
-        const float bar_sp = ag.r * .28f;
-        const float br = active ? .06f : cr;
-        const float bg = active ? .09f : cg;
-        const float bb = active ? .04f : cb;
-        for (int k = -1; k <= 1; ++k) {
-            const float ly = ag.cy + float(k) * bar_sp;
-            ColorPanel(out, {ag.cx - bar_hw, ly - bar_hh, bar_hw * 2.f, bar_hh * 2.f}, bar_hh, br, bg, bb, rim_a);
+                   active ? cr : .04f, active ? cg : .05f, active ? cb : .06f, fill_a,
+                   stroke, cr, cg, cb, vis_a);
+        // Minimal flat padlock icon matching Gas button's stroke weight and tint
+        const float body_w = ag.r * .78f;
+        const float body_h = ag.r * .56f;
+        const float body_y = ag.cy + ag.r * .14f;
+        const float shackle_w = ag.r * .46f;
+        const float shackle_h = ag.r * .44f;
+        const float shackle_r = shackle_w * .5f;
+        const float shackle_y = body_y - body_h * .5f - shackle_h * .28f;
+        const float shackle_th = std::max(1.8f, ag.r * .10f);
+        // Shackle arch (hollow outline rounded rect behind body top)
+        ColorPanel(out, Around({ag.cx, shackle_y}, shackle_w, shackle_h), shackle_r,
+                   0.f, 0.f, 0.f, 0.f, shackle_th, cr, cg, cb, vis_a);
+        // Lock body (crisp outline when idle/unlocked, solid Gas-green fill when locked/armed)
+        if (active) {
+            ColorPanel(out, Around({ag.cx, body_y}, body_w, body_h), ag.r * .10f,
+                       cr, cg, cb, vis_a);
+            ColorPanel(out, Around({ag.cx, body_y}, ag.r * .14f, ag.r * .14f), ag.r * .07f,
+                       .05f, .09f, .07f, vis_a);
+        } else {
+            ColorPanel(out, Around({ag.cx, body_y}, body_w, body_h), ag.r * .10f,
+                       .04f, .05f, .06f, .18f * vis_a, stroke, cr, cg, cb, vis_a);
+            ColorPanel(out, Around({ag.cx, body_y}, ag.r * .12f, ag.r * .12f), ag.r * .06f,
+                       cr, cg, cb, vis_a);
         }
     }
     if (!v.editing && v.mode == TouchMode::Driving && v.cb_ripple > 0.f) {
@@ -288,6 +329,109 @@ void Draw(const View& v, std::vector<Quad>& out) {
         Text(out, {v.cb_tap_pos.x, std::max(h * .04f, v.cb_tap_pos.y - lift)}, h * .038f, "Tap the screen", v.cb_ripple * v.fade);
     }
     if (v.editing) Editor(v, out);
+}
+
+void DrawDisplayLogs(const View& v, uint32_t mode, bool touch_visible, std::vector<Quad>& out) {
+    if (mode == 0u) return;
+    const float w = v.screen.x, h = v.screen.y;
+    if (w < 64.f || h < 64.f) return;
+
+    const host::DisplayLogsSnapshot snap = host::GetDisplayLogs();
+    const float s = std::max(0.5f, std::min(w / 820.f, h / 375.f));
+    const float line_h = std::clamp((mode >= 3u ? 10.f : 11.f) * s, 13.f, h * .025f);
+    const float line_gap = line_h * .34f;
+    const float pad_h = 8.f * s;
+    const float pad_v = 5.f * s;
+
+    char lines[6][256] = {};
+    int line_count = 0;
+    const int fps_i = std::max(0, int(std::lround(snap.fps)));
+    const int p1_i = std::max(0, int(std::lround(snap.p1_low_fps)));
+    const int cpu_i = std::clamp(int(std::lround(snap.cpu_percent)), 0, 100);
+    const int gpu_i = std::clamp(int(std::lround(snap.gpu_percent)), 0, 100);
+
+    char vert_buf[32] = {};
+    if (snap.vertices >= 1000000ull) {
+        std::snprintf(vert_buf, sizeof(vert_buf), "%.2fM", double(snap.vertices) / 1000000.0);
+    } else if (snap.vertices >= 1000ull) {
+        std::snprintf(vert_buf, sizeof(vert_buf), "%.1fK", double(snap.vertices) / 1000.0);
+    } else {
+        std::snprintf(vert_buf, sizeof(vert_buf), "%llu", (unsigned long long)snap.vertices);
+    }
+    const char* app_ver = (snap.app_version && snap.app_version[0]) ? snap.app_version : "1.0.1";
+    const char* dev_name = (snap.device_name && snap.device_name[0]) ? snap.device_name : "Android";
+    const char* cpu_name = (snap.cpu_name && snap.cpu_name[0]) ? snap.cpu_name : "ARM64";
+    const char* gpu_name = (snap.gpu_name && snap.gpu_name[0]) ? snap.gpu_name : "Vulkan";
+
+    if (mode == 1u) {
+        // Compact: FPS, CPU, GPU
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "FPS: %d (%.1f ms)  |  CPU: %d%%  |  GPU: %d%%",
+                      fps_i, double(snap.frame_ms), cpu_i, gpu_i);
+    } else if (mode == 2u) {
+        // Full: FPS/CPU/GPU, Version + Vertex, Device/CPU/GPU
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "FPS: %d (%.1f ms)  |  CPU: %d%%  |  GPU: %d%%",
+                      fps_i, double(snap.frame_ms), cpu_i, gpu_i);
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "v%s  |  Vertex: %s", app_ver, vert_buf);
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "%s, %s, %s", dev_name, cpu_name, gpu_name);
+    } else {
+        // Debug: Full + 1% Low, Res/Temp, Draws/Verts/Cull, RAM/Tex/Obj, Build/Vulkan/Android
+        const char* commit = (snap.build_commit && snap.build_commit[0]) ? snap.build_commit : "dev";
+        const char* vk_api = (snap.vulkan_api && snap.vulkan_api[0]) ? snap.vulkan_api : "Vulkan";
+        const char* and_ver = (snap.android_ver && snap.android_ver[0]) ? snap.android_ver : "Android";
+
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "FPS: %d (%.1f ms)  |  1%% Low: %d  |  CPU: %d%%  |  GPU: %d%%",
+                      fps_i, double(snap.frame_ms), p1_i, cpu_i, gpu_i);
+        if (snap.temp_c > 0.f) {
+            std::snprintf(lines[line_count++], sizeof(lines[0]),
+                          "Res: %u%% (%ux%u)  |  Temp: %.1fC",
+                          snap.render_pct, snap.render_w, snap.render_h, double(snap.temp_c));
+        } else {
+            std::snprintf(lines[line_count++], sizeof(lines[0]),
+                          "Res: %u%% (%ux%u)",
+                          snap.render_pct, snap.render_w, snap.render_h);
+        }
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "Draws: %u  |  Verts: %s  |  Cull: %u",
+                      snap.draws, vert_buf, snap.culled);
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "RAM: %u / %u MB  |  Tex: %u  |  Obj: %u%%",
+                      snap.ram_used_mb, snap.ram_total_mb, snap.tex_count, snap.obj_hit_pct);
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "Revenge v%s (%s)  |  %s  |  %s",
+                      app_ver, commit, vk_api, and_ver);
+        std::snprintf(lines[line_count++], sizeof(lines[0]),
+                      "%s, %s, %s", dev_name, cpu_name, gpu_name);
+    }
+
+    float max_tw = 0.f;
+    for (int i = 0; i < line_count; ++i) max_tw = std::max(max_tw, TextWidth(line_h, lines[i]));
+
+    const float box_w = max_tw + pad_h * 2.f;
+    const float box_h = float(line_count) * line_h + float(line_count - 1) * line_gap + pad_v * 2.f;
+
+    float right_x = w - 12.f * s;
+    const float top_y = 10.f * s;
+    if (touch_visible && !v.layout.hidden) {
+        const Rect swap_b = v.layout.Bounds(Swap, v.screen);
+        const Rect set_b = v.layout.Bounds(Settings, v.screen);
+        const float min_btn_left = std::min(swap_b.x, set_b.x);
+        if (min_btn_left > box_w + 20.f * s) right_x = min_btn_left - 10.f * s;
+    }
+
+    const float x0 = std::max(8.f * s, right_x - box_w);
+    const float y0 = top_y;
+    ColorPanel(out, {x0, y0, box_w, box_h}, 6.f * s,
+               10.f / 255.f, 10.f / 255.f, 10.f / 255.f, .56f,
+               std::max(1.f, 1.f * s), 70.f / 255.f, 70.f / 255.f, 70.f / 255.f, .42f);
+    for (int i = 0; i < line_count; ++i) {
+        const float cy = y0 + pad_v + float(i) * (line_h + line_gap) + line_h * .5f;
+        TextLeft(out, {x0 + pad_h, cy}, line_h, lines[i], .94f, .96f, .95f, .96f);
+    }
 }
 
 }  // namespace touch
