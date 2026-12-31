@@ -73,6 +73,8 @@ APKs are built via **GitHub Actions** ([.github/workflows/build.yml](.github/wor
 
 ### First-launch downloads
 
+Revenge downloads and verifies files in parallel, using two workers per available CPU core with a minimum of 8 and a maximum of 16. It starts the largest files first and installs `default.xbe` after all other files pass verification.
+
 For builds with downloads, set GitHub Actions secrets `ENDPOINT`, `ACCESS_KEY`, and `PRIVATE_ACCESS_KEY` for a read-only S3 account. `REGION` defaults to `auto`. The account needs permission to list `game-files` under `revenge/` and read the game objects there. The build never reads a local `.env` file.
 
 On push and manual builds, `tools/game_downloads.py` checks the paths, sizes, and ETags against the verified USA installation before signing any links. The APK contains individual GET links, so anyone with that APK can download those files for **seven days from build time**. Only share a configured build with authorized users. Rebuild to issue fresh links. Installed games and ISO imports work offline after the links expire. Pull requests and builds without S3 settings support local installation only.

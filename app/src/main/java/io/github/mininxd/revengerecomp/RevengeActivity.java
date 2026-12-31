@@ -589,7 +589,7 @@ public class RevengeActivity extends SDLActivity {
             String error = null;
             try (BufferedReader manifest = openDownloadList()) {
                 long[] lastUpdate = {0};
-                task.install(manifest, target, (file, count, done, total) -> {
+                task.install(manifest, target, (verified, count, done, total) -> {
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (now - lastUpdate[0] < 150 && done != total) return;
                     lastUpdate[0] = now;
@@ -597,8 +597,8 @@ public class RevengeActivity extends SDLActivity {
                         if (download != task || task.isCancelled()) return;
                         bar.setIndeterminate(false);
                         bar.setProgress((int) (1000L * done / total));
-                        dialog.setMessage(String.format(Locale.US, "File %d of %d · %d%%\n%.1f MB of %.1f MB",
-                                file, count, 100L * done / total, done / 1e6, total / 1e6));
+                        dialog.setMessage(String.format(Locale.US, "%d of %d files verified · %d%%\n%.1f MB of %.1f MB",
+                                verified, count, 100L * done / total, done / 1e6, total / 1e6));
                     });
                 });
             } catch (S3GameDownloader.Problem e) {

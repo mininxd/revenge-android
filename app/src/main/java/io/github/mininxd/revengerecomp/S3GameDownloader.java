@@ -15,25 +15,56 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
 
 final class S3GameDownloader {
     static final String ASSET = "revenge-downloads.tsv";
     private static final int PART_SIZE = 8 * 1024 * 1024;
+    private static final int BUFFER_SIZE = 128 * 1024;
+    private static final int MIN_WORKERS = 8;
+    private static final int MAX_WORKERS = 16;
     private static final Pattern GAME_PATH = Pattern.compile(
             "(?:default|dashupdate|update)\\.xbe|(?:Data|FE|Graphics|Language|PVEH|Sound|Tracks|ovid)"
                     + "(?:/[A-Za-z0-9_+-][A-Za-z0-9._+ -]*)+");
-    private final byte[] buffer = new byte[128 * 1024];
+    private final Set<HttpURLConnection> active = ConcurrentHashMap.newKeySet();
+    private final AtomicReference<IOException> failure = new AtomicReference<>();
     private volatile boolean cancelled;
-    private volatile HttpURLConnection active;
 
     interface Progress {
-        void update(int file, int count, long done, long total);
+        void update(int verified, int count, long done, long total);
+    }
+
+    private static final class Batch {
+        final Info info;
+        final Progress progress;
+        private int verified;
+        private long done;
+
+        Batch(Info info, Progress progress) {
+            this.info = info;
+            this.progress = progress;
+        }
+
+        synchronized void report(Entry entry, long position, boolean complete) {
+            // A retry starts at zero. Count each byte once, even across attempts.
+            if (!complete && (position <= entry.reported || position == entry.size)) return;
+            done += position - entry.reported;
+            entry.reported = position;
+            if (complete) verified++;
+            progress.update(verified, info.count, done, info.bytes);
+        }
     }
 
     // Only these messages may reach the UI. Network exceptions can contain signed URLs.
@@ -64,6 +95,7 @@ final class S3GameDownloader {
         final long size;
         final String etag;
         final URL url;
+        long reported;
 
         Entry(File root, String line) throws IOException {
             String[] fields = line.split("\t", 4);
@@ -93,14 +125,21 @@ final class S3GameDownloader {
 
     void cancel() {
         cancelled = true;
-        HttpURLConnection connection = active;
-        if (connection != null) new Thread(connection::disconnect, "CancelDownload").start();
+        if (!active.isEmpty()) new Thread(this::disconnectAll, "CancelDownload").start();
+    }
+
+    private void disconnectAll() {
+        for (HttpURLConnection connection : active) connection.disconnect();
     }
 
     boolean isCancelled() { return cancelled; }
 
     private void checkCancelled() throws InterruptedIOException {
-        if (cancelled) throw new InterruptedIOException();
+        if (cancelled || failure.get() != null) throw new InterruptedIOException();
+    }
+
+    static int workerCount(int processors) {
+        return Math.max(MIN_WORKERS, Math.min(MAX_WORKERS, processors * 2));
     }
 
     void install(BufferedReader manifest, File target, Progress progress) throws IOException {
@@ -112,51 +151,74 @@ final class S3GameDownloader {
         List<Entry> files = new ArrayList<>();
         Set<File> paths = new HashSet<>();
         Entry boot = null;
-        long size = 0;
+        long size = 0, needed = 0;
         for (String line; (line = manifest.readLine()) != null;) {
             checkCancelled();
             Entry entry = new Entry(root, line);
             if (!paths.add(entry.file) || entry.size > info.bytes - size) throw invalidManifest();
             size += entry.size;
+            if (!entry.file.isFile() || entry.file.length() != entry.size) needed += entry.size;
             if (entry.boot) boot = entry;
             else files.add(entry);
         }
         if (boot == null || paths.size() != info.count || size != info.bytes) throw invalidManifest();
-        // The native game search can see default.xbe on the next launch, even after a process kill.
-        files.add(boot);
-
-        long needed = 0, done = 0;
-        for (Entry entry : files) {
-            if (!entry.file.isFile() || entry.file.length() != entry.size) needed += entry.size;
-        }
         long missing = needed + (64L << 20) - root.getUsableSpace();
         if (missing > 0) {
             throw new Problem(String.format(Locale.US, "Free up %d MB for the download and try again.",
                     (missing + 999999) / 1000000));
         }
 
-        for (int i = 0; i < files.size(); i++) {
-            checkCancelled();
-            Entry entry = files.get(i);
-            if (entry.file.isFile() && entry.file.length() == entry.size) {
-                try (InputStream in = new FileInputStream(entry.file)) {
-                    if (transfer(entry, in, null, null)) {
-                        done += entry.size;
-                        progress.update(i + 1, info.count, done, info.bytes);
-                        continue;
-                    }
-                }
-            }
-            if (info.expired()) throw new Problem("The download links expired. Install a fresh build or import your ISO.");
-            final int index = i + 1;
-            final long previous = done;
-            download(entry, bytes -> progress.update(index, info.count, previous + bytes, info.bytes));
-            done += entry.size;
-            progress.update(index, info.count, done, info.bytes);
-        }
+        Batch batch = new Batch(info, progress);
+        if (!files.isEmpty()) installAssets(files, batch);
+        // The native search treats default.xbe as ready to boot, including after a process kill.
+        installFile(boot, batch, new byte[BUFFER_SIZE]);
     }
 
-    private void download(Entry entry, LongConsumer progress) throws IOException {
+    private void installAssets(List<Entry> files, Batch batch) throws IOException {
+        files.sort(Comparator.comparingLong((Entry entry) -> entry.size).reversed());
+        int count = Math.min(files.size(), workerCount(Runtime.getRuntime().availableProcessors()));
+        ExecutorService pool = Executors.newFixedThreadPool(count);
+        AtomicInteger next = new AtomicInteger();
+        CompletableFuture<?>[] workers = new CompletableFuture<?>[count];
+        try {
+            for (int i = 0; i < count; i++) {
+                workers[i] = CompletableFuture.runAsync(() -> {
+                    byte[] buffer = new byte[BUFFER_SIZE];
+                    try {
+                        int index;
+                        while ((index = next.getAndIncrement()) < files.size()) {
+                            installFile(files.get(index), batch, buffer);
+                        }
+                    } catch (IOException | RuntimeException e) {
+                        IOException error = e instanceof IOException ? (IOException) e : new IOException(e);
+                        if (!cancelled && failure.compareAndSet(null, error)) disconnectAll();
+                    }
+                }, pool);
+            }
+            // Wait for every .part file to close before the UI can start a retry or an ISO import.
+            CompletableFuture.allOf(workers).join();
+        } finally {
+            pool.shutdown();
+        }
+        if (failure.get() != null) throw failure.get();
+    }
+
+    private void installFile(Entry entry, Batch batch, byte[] buffer) throws IOException {
+        checkCancelled();
+        boolean verified = false;
+        if (entry.file.isFile() && entry.file.length() == entry.size) {
+            try (InputStream in = new FileInputStream(entry.file)) {
+                verified = transfer(entry, buffer, in, null, null);
+            }
+        }
+        if (!verified) {
+            if (batch.info.expired()) throw new Problem("The download links expired. Install a fresh build or import your ISO.");
+            download(entry, buffer, bytes -> batch.report(entry, bytes, false));
+        }
+        batch.report(entry, entry.size, true);
+    }
+
+    private void download(Entry entry, byte[] buffer, LongConsumer progress) throws IOException {
         File parent = entry.file.getParentFile();
         Files.createDirectories(parent.toPath());
         if (!entry.file.equals(entry.file.getCanonicalFile())) throw invalidManifest();
@@ -165,7 +227,7 @@ final class S3GameDownloader {
             checkCancelled();
             Files.deleteIfExists(part.toPath());
             HttpURLConnection connection = (HttpURLConnection) entry.url.openConnection();
-            active = connection;
+            active.add(connection);
             try {
                 checkCancelled();
                 connection.setInstanceFollowRedirects(false);
@@ -178,15 +240,15 @@ final class S3GameDownloader {
                 if (status != 200) throw new IOException();
                 try (InputStream in = connection.getInputStream();
                      OutputStream out = Files.newOutputStream(part.toPath(), StandardOpenOption.CREATE_NEW)) {
-                    if (!transfer(entry, in, out, progress)) throw new IOException();
+                    if (!transfer(entry, buffer, in, out, progress)) throw new IOException();
                 }
                 checkCancelled();
                 if (!part.renameTo(entry.file)) throw new Problem("Cannot install the downloaded file. Check storage access.");
                 return;
             } catch (IOException e) {
-                if (cancelled || e instanceof Problem || attempt == 3) throw e;
+                if (cancelled || failure.get() != null || e instanceof Problem || attempt == 3) throw e;
             } finally {
-                active = null;
+                active.remove(connection);
                 connection.disconnect();
                 Files.deleteIfExists(part.toPath());
             }
@@ -202,7 +264,7 @@ final class S3GameDownloader {
     }
 
     // Four objects in this upload use S3 multipart ETags with 8 MiB parts.
-    private boolean transfer(Entry entry, InputStream in, OutputStream out, LongConsumer progress) throws IOException {
+    private boolean transfer(Entry entry, byte[] buffer, InputStream in, OutputStream out, LongConsumer progress) throws IOException {
         MessageDigest digest = md5();
         MessageDigest parts = entry.etag.contains("-") ? md5() : null;
         int partCount = 0;
