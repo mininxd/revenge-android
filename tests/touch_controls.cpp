@@ -420,7 +420,7 @@ int main(int argc, char** argv) {
     const auto gas_b = defaults.Bounds(Gas, screen);
     const auto drift_b = defaults.Bounds(Drift, screen);
     assert(drift_b.y + drift_b.h <= gas_b.y);
-    // mc3dr-style swipe-up Auto-Gas: lock on release, cancel via lock circle or Gas tap (Brake must NOT cancel)
+    // Swipe up to engage Auto-Gas. Tapping the arrows or Gas cancels it; braking only interrupts it.
     const AutoGasTarget ag = ComputeAutoGasTarget(defaults, screen);
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
     Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
@@ -428,6 +428,11 @@ int main(int argc, char** argv) {
     Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
     now += 64;
     assert(Poll().analog[7] == 255);  // Auto-Gas stays locked with no fingers down
+    const auto active_gas = Frame();
+    assert(std::any_of(active_gas.begin(), active_gas.end(), [&](const Quad& q) {
+        return q.mode == 0 && std::abs((q.x0 + q.x1) * .5f - ag.cx) < .01f &&
+               std::abs((q.y0 + q.y1) * .5f - ag.cy) < .01f && q.r == .58f && q.g == 1.f && q.b == .72f;
+    }));
     Finger(SDL_EVENT_FINGER_DOWN, 2, Center(Brake));
     assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);  // Brake temporarily overrides Gas
     now += 350;
@@ -437,7 +442,7 @@ int main(int argc, char** argv) {
     assert(Poll().analog[7] == 255);  // Releasing Brake resumes Auto-Gas (NOT cancelled)
     Tap({ag.cx, ag.cy});
     now += 64;
-    assert(Poll().analog[7] == 0);    // Tapping lock circle cancels Auto-Gas
+    assert(Poll().analog[7] == 0);    // Tapping the arrows cancels Auto-Gas
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
     Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
     Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});

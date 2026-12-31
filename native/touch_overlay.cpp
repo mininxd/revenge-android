@@ -21,8 +21,12 @@ namespace {
 
 constexpr int kWidth = 1536, kHeight = 1024, kFontTop = 816, kFontSize = 54;
 constexpr int kThumb = Count;
-std::array<Rect, Count + 1> icons{};
+constexpr int kAutoGas = Count + 1;
+std::array<Rect, kAutoGas + 1> icons{};
 stbtt_bakedchar font[95]{};
+
+struct Tint { float r, g, b; };
+constexpr Tint kWhite{1, 1, 1}, kGasTint{.58f, 1.f, .72f};
 
 void Sprite(std::vector<Quad>& out, Rect b, Rect uv, float alpha,
             float r = 1, float g = 1, float bl = 1) {
@@ -151,8 +155,8 @@ bool LoadSkin(std::vector<uint8_t>& alpha, uint32_t& w, uint32_t& h) {
     // Vulkan views it with component swizzle (1, 1, 1, R) so edges stay pure white.
     alpha.assign(size_t(w) * h, 0);
     int x = 3, y = 3, row = 0;
-    for (int i = 0; i <= kThumb; ++i) {
-        const char* name = i == kThumb ? "analog-thumb" : buttons[i].icon;
+    for (int i = 0; i <= kAutoGas; ++i) {
+        const char* name = i < Count ? buttons[i].icon : i == kThumb ? "analog-thumb" : "auto-gas";
         if (!name) continue;
         const std::string path = std::string("skins/revenge/outline/") + name + ".svg";
         size_t length = 0;
@@ -164,7 +168,7 @@ bool LoadSkin(std::vector<uint8_t>& alpha, uint32_t& w, uint32_t& h) {
             return false;
         }
         const int height = i == Gas ? 312 : i == Brake ? 216 : i == Stick ? 288 : (i == Ok || i == Back) ? 120 : 160;
-        const int width = i == kThumb ? height : int(height * buttons[i].aspect + .5f);
+        const int width = i < Count ? int(height * buttons[i].aspect + .5f) : height;
         if (x + width + 3 > kWidth) {
             x = 3;
             y += row + 6;
@@ -245,22 +249,22 @@ void Draw(const View& v, std::vector<Quad>& out) {
         if (hidden) opacity = .33f;
         if (selected || v.held[i]) opacity = 1;
         opacity *= v.fade;
-        float tr = 1.f, tg = 1.f, tb = 1.f;
+        Tint tint = kWhite;
         if (!v.editing && v.held[i]) {
-            if (id == Boost) { tr = 1.f; tg = .72f; tb = .28f; }
-            else if (id == Brake || id == Drift) { tr = 1.f; tg = .42f; tb = .36f; }
-            else if (id == Gas) { tr = .58f; tg = 1.f; tb = .72f; }
+            if (id == Boost) tint = {1.f, .72f, .28f};
+            else if (id == Brake || id == Drift) tint = {1.f, .42f, .36f};
+            else if (id == Gas) tint = kGasTint;
         }
         if (v.held[i] && id != Stick) b = Around(b.Center(), b.w * .92f, b.h * .92f);
         if (buttons[i].icon) {
             int icon = i;
             if (id == Swap && (v.mode == TouchMode::Menu ? v.layout.menu_analog : v.layout.analog))
                 icon = v.mode == TouchMode::Menu ? DRight : Right;
-            Sprite(out, b, icons[icon], opacity, tr, tg, tb);
+            Sprite(out, b, icons[icon], opacity, tint.r, tint.g, tint.b);
             if (id == Stick) {
                 const auto c = b.Center();
                 const Point thumb{c.x + b.w * .24f * v.stick.x, c.y - b.h * .24f * v.stick.y};
-                Sprite(out, Around(thumb, b.w * .5f, b.h * .5f), icons[kThumb], opacity, tr, tg, tb);
+                Sprite(out, Around(thumb, b.w * .5f, b.h * .5f), icons[kThumb], opacity, tint.r, tint.g, tint.b);
             }
         } else {
             Text(out, b.Center(), b.h * (id == Track ? .36f : .67f), buttons[i].label, opacity);
@@ -272,13 +276,9 @@ void Draw(const View& v, std::vector<Quad>& out) {
         const AutoGasTarget ag = ComputeAutoGasTarget(v.layout, v.screen);
         const float s = std::max(0.5f, std::min(w / 820.f, h / 375.f));
         const bool active = v.gas_armed || v.auto_gas;
-        // Match Gas button outline style and exact active mint-green tint (.58, 1.0, .72).
         const float base_op = std::max(.32f, v.layout.opacity * .01f);
         const float vis_a = v.fade * (active ? 1.f : base_op);
-        const float cr = active ? .58f : 1.f;
-        const float cg = active ? 1.f  : 1.f;
-        const float cb = active ? .72f : 1.f;
-        const float stroke = std::max(1.8f, 2.2f * s);
+        const auto [cr, cg, cb] = active ? kGasTint : kWhite;
         if (v.gas_drag_up) {
             const float y_bot = ag.gy0 - 4.f * s;
             const float y_top = ag.cy + ag.r + 4.f * s;
@@ -294,35 +294,8 @@ void Draw(const View& v, std::vector<Quad>& out) {
                 }
             }
         }
-        // Subtle translucent outline circle matching Gas SVG stroke aesthetic
-        const float fill_a = active ? (.22f * vis_a) : (.08f * vis_a);
-        ColorPanel(out, {ag.cx - ag.r, ag.cy - ag.r, ag.r * 2.f, ag.r * 2.f}, ag.r,
-                   active ? cr : .04f, active ? cg : .05f, active ? cb : .06f, fill_a,
-                   stroke, cr, cg, cb, vis_a);
-        // Minimal flat padlock icon matching Gas button's stroke weight and tint
-        const float body_w = ag.r * .78f;
-        const float body_h = ag.r * .56f;
-        const float body_y = ag.cy + ag.r * .14f;
-        const float shackle_w = ag.r * .46f;
-        const float shackle_h = ag.r * .44f;
-        const float shackle_r = shackle_w * .5f;
-        const float shackle_y = body_y - body_h * .5f - shackle_h * .28f;
-        const float shackle_th = std::max(1.8f, ag.r * .10f);
-        // Shackle arch (hollow outline rounded rect behind body top)
-        ColorPanel(out, Around({ag.cx, shackle_y}, shackle_w, shackle_h), shackle_r,
-                   0.f, 0.f, 0.f, 0.f, shackle_th, cr, cg, cb, vis_a);
-        // Lock body (crisp outline when idle/unlocked, solid Gas-green fill when locked/armed)
-        if (active) {
-            ColorPanel(out, Around({ag.cx, body_y}, body_w, body_h), ag.r * .10f,
-                       cr, cg, cb, vis_a);
-            ColorPanel(out, Around({ag.cx, body_y}, ag.r * .14f, ag.r * .14f), ag.r * .07f,
-                       .05f, .09f, .07f, vis_a);
-        } else {
-            ColorPanel(out, Around({ag.cx, body_y}, body_w, body_h), ag.r * .10f,
-                       .04f, .05f, .06f, .18f * vis_a, stroke, cr, cg, cb, vis_a);
-            ColorPanel(out, Around({ag.cx, body_y}, ag.r * .12f, ag.r * .12f), ag.r * .06f,
-                       cr, cg, cb, vis_a);
-        }
+        const float size = ag.r * (active ? 2.1f : 2.f);
+        Sprite(out, Around({ag.cx, ag.cy}, size, size), icons[kAutoGas], vis_a, cr, cg, cb);
     }
     if (!v.editing && v.mode == TouchMode::Driving && v.cb_ripple > 0.f) {
         const float lift = h * .045f * (1.f - v.cb_ripple);

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="448" height="448" viewBox="0 0 112 112" role="img" aria-label="Auto-Gas">
+  <title>Auto-Gas</title>
+  <path fill="none" stroke="white" stroke-width="4" d="M32 9H94Q103 9 103 18V80Q103 84 100 87L87 100Q84 103 80 103H18Q9 103 9 94V32Q9 28 12 25L25 12Q28 9 32 9Z"/>
+  <path fill="white" transform="translate(0 -6)" d="M26 56L56 29 86 56V70L56 45 26 70ZM26 81L56 56 86 81V94L56 71 26 94Z"/>
+</svg>
