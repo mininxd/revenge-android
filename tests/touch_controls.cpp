@@ -168,11 +168,9 @@ int main(int argc, char** argv) {
         now += 60;
         assert(!Poll().buttons && !Poll().analog[0]);
     }
-    // Direct menu UI touch: tap empty space confirms (A), sliding scrolls D-pad continuously
+    // Direct menu touch: tapping empty space must NOT blindly press OK; sliding scrolls D-pad continuously
     Tap({screen.x * .5f, screen.y * .4f});
-    assert(Poll().analog[0] == 255);
-    now += 60;
-    assert(!Poll().analog[0]);
+    assert(!Poll().analog[0] && !Poll().buttons);
     Finger(SDL_EVENT_FINGER_DOWN, 5, {screen.x * .5f, screen.y * .5f});
     Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f, screen.y * .5f + 80});
     assert(Poll().buttons == kDown);

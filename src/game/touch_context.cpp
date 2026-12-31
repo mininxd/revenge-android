@@ -30,6 +30,7 @@ TouchMode Classify(uint32_t state, uint32_t phase, uint32_t root, uint32_t pendi
     if (state == kFrontend) {
         if (screen == 9) return TouchMode::Title;
         if (screen >= 5 && screen <= 7) return TouchMode::LockedMovie;
+        if (screen == 8) return TouchMode::Loading;  // Attract movie warming up before XMV starts
         if (root == kLoading) return TouchMode::Loading;
         return TouchMode::Menu;
     }

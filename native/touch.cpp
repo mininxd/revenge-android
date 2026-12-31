@@ -372,7 +372,8 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
 void Release(Finger f, Point p, bool canceled) {
     if (f.button == Stick) view.stick = {};
     if (f.role == Role::MenuDirect) {
-        if (!canceled && !f.swiped) {
+        // Only tap-anywhere-to-start on the Title screen; in Menu mode never blindly press OK.
+        if (!canceled && !f.swiped && current == TouchMode::Title) {
             const uint64_t now = SDL_GetTicks();
             if (now - f.down <= 400) pulse[Ok] = now + 50;
         }
