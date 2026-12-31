@@ -56,7 +56,7 @@ void Draw(const View& view, std::vector<Quad>& out);
 
 namespace {
 
-enum class Role { Button, Skip, MenuDirect, Tool, Toolbar, Drag, Pinch };
+enum class Role { Button, Skip, TitleTap, Tool, Toolbar, Drag, Pinch };
 
 struct Finger {
     SDL_FingerID id;
@@ -68,7 +68,6 @@ struct Finger {
     Tool tool = ToolCount;
     Point offset{};
     float distance = 0, radius = 0;
-    bool swiped = false;
 };
 
 // SDL writes finger state; the game and the XAPI device poller both read it.
@@ -252,23 +251,6 @@ void Move(Finger& f, Point p) {
             view.layout.Move(f.button, {p.x - f.offset.x, p.y - f.offset.y}, view.screen);
         }
     }
-    if (f.role == Role::MenuDirect) {
-        const float step = std::max(36.f, view.screen.y * .055f);
-        const float dx = p.x - f.offset.x, dy = p.y - f.offset.y;
-        const uint64_t now = SDL_GetTicks();
-        if (std::abs(dx) >= step && std::abs(dx) >= std::abs(dy)) {
-            pulse[dx > 0 ? DRight : DLeft] = now + 45;
-            f.offset.x = p.x;
-            f.offset.y = p.y;
-            f.swiped = true;
-        } else if (std::abs(dy) >= step) {
-            pulse[dy > 0 ? Down : Up] = now + 45;
-            f.offset.x = p.x;
-            f.offset.y = p.y;
-            f.swiped = true;
-        }
-        return;
-    }
     if (f.role != Role::Button) return;
     if (f.button == Stick) {
         const Rect b = view.layout.Bounds(Stick, view.screen);
@@ -350,11 +332,18 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
                 TriggerCrashbreakerTap(p, now);
                 return;
             }
-            if ((current == TouchMode::Menu || current == TouchMode::Title) && !view.layout.hidden) {
-                // Direct menu UI touch: tap to confirm, slide to scroll continuously.
-                f.role = Role::MenuDirect;
-                f.offset = p;
+            if (current == TouchMode::Title && !view.layout.hidden) {
+                f.role = Role::TitleTap;
                 fingers.push_back(f);
+                return;
+            }
+            if (current == TouchMode::Menu && !view.layout.hidden) {
+                // No fake D-pad/OK clicks: capture read-only EA Apt display list for real hit-testing.
+                static uint64_t last_dump_ms = 0;
+                if (now - last_dump_ms >= 500) {
+                    last_dump_ms = now;
+                    game::RequestAptUiDump(p.x / view.screen.x, p.y / view.screen.y);
+                }
                 return;
             }
             return;
@@ -371,12 +360,8 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
 
 void Release(Finger f, Point p, bool canceled) {
     if (f.button == Stick) view.stick = {};
-    if (f.role == Role::MenuDirect) {
-        // Only tap-anywhere-to-start on the Title screen; in Menu mode never blindly press OK.
-        if (!canceled && !f.swiped && current == TouchMode::Title) {
-            const uint64_t now = SDL_GetTicks();
-            if (now - f.down <= 400) pulse[Ok] = now + 50;
-        }
+    if (f.role == Role::TitleTap) {
+        if (!canceled && SDL_GetTicks() - f.down <= 400) pulse[Ok] = SDL_GetTicks() + 50;
         return;
     }
     if (f.role == Role::Tool) view.focus = ToolCount;

@@ -168,21 +168,16 @@ int main(int argc, char** argv) {
         now += 60;
         assert(!Poll().buttons && !Poll().analog[0]);
     }
-    // Direct menu touch: tapping empty space must NOT blindly press OK; sliding scrolls D-pad continuously
+    // Menu empty-space taps and slides must NOT emit fake OK or fake D-pad arrow clicks.
     Tap({screen.x * .5f, screen.y * .4f});
     assert(!Poll().analog[0] && !Poll().buttons);
     Finger(SDL_EVENT_FINGER_DOWN, 5, {screen.x * .5f, screen.y * .5f});
-    Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f, screen.y * .5f + 80});
-    assert(Poll().buttons == kDown);
-    now += 60;
     Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f, screen.y * .5f + 160});
-    assert(Poll().buttons == kDown);
-    now += 60;
-    Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f + 90, screen.y * .5f + 160});
-    assert(Poll().buttons == kRight);
-    Finger(SDL_EVENT_FINGER_UP, 5, {screen.x * .5f + 90, screen.y * .5f + 160});
-    now += 60;
+    Finger(SDL_EVENT_FINGER_MOTION, 5, {screen.x * .5f + 160, screen.y * .5f + 160});
     assert(!Poll().buttons && !Poll().analog[0]);
+    Finger(SDL_EVENT_FINGER_UP, 5, {screen.x * .5f + 160, screen.y * .5f + 160});
+    assert(!Poll().buttons && !Poll().analog[0]);
+    game::UpdateTouchTelemetry();  // exercises bounded Apt UI dump path safely
     Context(TouchMode::Menu, 0x0C, true, true, true);
     Context(TouchMode::Movie, 0x52, true, true, true);
     Finger(SDL_EVENT_FINGER_DOWN, 1, {50, 60});
