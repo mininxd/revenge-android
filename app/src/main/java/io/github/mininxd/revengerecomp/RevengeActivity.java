@@ -626,15 +626,16 @@ public class RevengeActivity extends SDLActivity {
         dialog = new AlertDialog.Builder(this)
                 .setTitle("Update Available")
                 .setMessage(msg)
-                .setPositiveButton("Open Release", (d, w) -> {
+                .setPositiveButton("Download", (d, w) -> {
                     update = null;
                     dismissDialog();
                     try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(r.page)));
+                        String url = (r.apk != null && !r.apk.isEmpty()) ? r.apk : r.page;
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                     } catch (Throwable ignored) {
                     }
                 })
-                .setNeutralButton("Skip", (d, w) -> {
+                .setNeutralButton("Don't show this again", (d, w) -> {
                     UpdateChecker.skip(this, r.tag);
                     update = null;
                     dismissDialog();
