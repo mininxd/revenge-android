@@ -115,8 +115,9 @@ X86_FUNC(sub_000169A0) {
     const uint32_t caller = X86_MEM32(ctx.esp);
     if (ctx.edi && (caller == 0x7E8DA || caller == 0x97218)) {
         uint32_t text = 0;
-        const char* key = X86_PTR(const char, ctx.edi);
-        if (strcasecmp(key[0] == '$' ? key + 1 : key, "FEONLINE") == 0) {
+        const char* raw = X86_PTR(const char, ctx.edi);
+        const char* key = raw[0] == '$' ? raw + 1 : raw;
+        if (strcasecmp(key, "FEONLINE") == 0) {
             static const auto label = StoreMenuLabel(base, u"GRAPHICS SETTINGS");
             text = label;
         }
@@ -127,18 +128,6 @@ X86_FUNC(sub_000169A0) {
         }
     }
     __imp__sub_000169A0(ctx, base);
-}
-
-// MainMenu::SelectedOption(2) normally transitions to Xbox Live at 0x925E8.
-X86_EXTERN_FUNC(__imp__sub_00092570);
-X86_FUNC(sub_00092570) {
-    if (X86_MEM32(ctx.esp + 4) == 5 && X86_MEM32(ctx.esp + 12) == 2 && X86_MEM32(ctx.esp + 16) == 2) {
-        app::OpenGraphicsSettings();
-        ctx.eax = 0;
-        ctx.esp += 20;  // ret 0x10
-        return;
-    }
-    __imp__sub_00092570(ctx, base);
 }
 
 // Override D3D8LTCG CMiniport NV2A hardware tile/idle routines that Burnout Revenge calls

@@ -8,7 +8,6 @@
 
 #include "app/app.h"
 #include "common/options.h"
-#include "core/input.h"
 #include "host.h"
 
 namespace app {
@@ -23,17 +22,13 @@ constexpr uint32_t kLogs[] = {0, 1, 2, 3};
 constexpr std::span<const uint32_t> kChoices[Count] = {kScales, kCaps, kSync, kFilters, kLogs};
 constexpr const char* kLogNames[] = {"OFF", "COMPACT", "FULL", "DEBUG"};
 
-enum class Screen { Hidden, Shortcut, Main, Pause };
-std::atomic<Screen> screen{Screen::Hidden};
+std::atomic<bool> open{false};
+bool pause_page = false;
 Page page;
 bool drawn = false;
 bool saving = false;
-
-// SDL, the XAPI poller and the game can all produce input. Only the game thread edits the draft.
 std::mutex input_lock;
 std::vector<Command> commands;
-int owner = 0;
-unsigned held = 0;
 
 Page Current() {
     const auto& s = Get();
@@ -52,24 +47,26 @@ void Apply(const Page& draft) {
     if (s.fps_cap >= 30) o.dynamic_target_fps = s.fps_cap;
 }
 
-void Show(Screen next, int port = 0) {
-    const bool was_open = MenuOpen();
-    const bool opening = next == Screen::Main || next == Screen::Pause;
-    if (opening) {
-        page = Current();
-        page.values[Scale] = std::clamp(page.values[Scale], 30u, 200u);
-        page.values[Filtering] = std::min(page.values[Filtering], 16u);
-        page.opened = std::chrono::steady_clock::now();
+void Close() {
+    if (open.exchange(false, std::memory_order_acq_rel)) {
+        touch::ClearAllInputs();
+        input::NotifyOverlayClosed();
     }
     saving = false;
-    if (opening || was_open) touch::ClearAllInputs();
-    if (was_open) input::NotifyOverlayClosed();
     std::lock_guard guard(input_lock);
-    owner = port;
-    // Ignore the opening press until release, including a held camera button on pause.
-    held = ~0u;
     commands.clear();
-    screen.store(next, std::memory_order_release);
+}
+
+void Show(bool pause) {
+    touch::ClearAllInputs();
+    input::NotifyOverlayClosed();
+    page = Current();
+    page.values[Scale] = std::clamp(page.values[Scale], 30u, 200u);
+    page.values[Filtering] = std::min(page.values[Filtering], 16u);
+    pause_page = pause;
+    saving = false;
+    drawn = true;
+    open.store(true, std::memory_order_release);
 }
 
 void Step(int delta) {
@@ -100,7 +97,7 @@ std::string Page::Value(int row) const {
 }
 
 const char* Page::Hint() const {
-    if (save_error) return "CANNOT SAVE REVENGE.TOML. CHECK STORAGE AND RETRY.";
+    if (save_error) return "CANNOT SAVE SETTINGS. CHECK STORAGE AND RETRY.";
     constexpr const char* hints[Count] = {
         "LOWER FOR SMOOTHER PLAY OR RAISE FOR MORE DETAIL.",
         "SET A FRAME LIMIT. THE GAME MAY RUN AT A LOWER RATE.",
@@ -110,93 +107,39 @@ const char* Page::Hint() const {
     return hints[selected];
 }
 
-Command Hit(float x, float y, bool open) {
-    if (!open) return {kShortcut.Contains(x, y) ? Action::Open : Action::None};
-    if (kSave.Contains(x, y)) return {Action::Save};
-    if (kCancel.Contains(x, y)) return {Action::Cancel};
-    for (int i = 0; i < Count; ++i) {
-        if (!RowBox(i).Contains(x, y)) continue;
-        if (x < kValueX - kArrowSpace - 34) return {Action::Focus, i};
-        return {x < kValueX ? Action::Left : Action::Right, i};
-    }
-    return {};
-}
-
-bool ShortcutVisible() { return screen.load(std::memory_order_acquire) == Screen::Shortcut; }
-
 void Submit(Command command) {
     std::lock_guard guard(input_lock);
-    if (command.action == Action::Open ? ShortcutVisible() : MenuOpen()) commands.push_back(command);
+    if (open.load(std::memory_order_acquire)) commands.push_back(command);
 }
 
-void FilterPad(int port, input::Pad& pad) {
-    if (screen.load(std::memory_order_acquire) == Screen::Hidden) return;
-    std::lock_guard guard(input_lock);
-    if (port == owner) {
-        constexpr unsigned up = 1, down = 2, left = 4, right = 8, a = 16, b = 32, y = 64;
-        unsigned keys = pad.buttons & (up | down | left | right);
-        if (pad.ly > 18000) keys |= up;
-        if (pad.ly < -18000) keys |= down;
-        if (pad.lx < -18000) keys |= left;
-        if (pad.lx > 18000) keys |= right;
-        if (pad.analog[0] > 64) keys |= a;
-        if (pad.analog[1] > 64) keys |= b;
-        if (pad.analog[3] > 64) keys |= y;
-        const unsigned pressed = keys & ~held;
-        held = keys;
-        if (ShortcutVisible()) {
-            if (pressed & y) commands.push_back({Action::Open});
-            pad.analog[3] = 0;
-        } else if (MenuOpen() && pressed) {
-            if (pressed & b) commands.push_back({Action::Cancel});
-            else if (pressed & a) commands.push_back({Action::Save});
-            else if (pressed & up) commands.push_back({Action::Up});
-            else if (pressed & down) commands.push_back({Action::Down});
-            else if (pressed & left) commands.push_back({Action::Left});
-            else if (pressed & right) commands.push_back({Action::Right});
-        }
-    }
-    if (MenuOpen()) pad = input::Pad{.connected = pad.connected};
-}
+bool InPause() { return pause_page; }
 
-const Page* Update(bool main_menu, int pause_port) {
+const Page* Update(bool valid_context) {
     drawn = true;
-    const bool paused = pause_port >= 0;
-    const auto current = screen.load(std::memory_order_acquire);
-    if (paused && (current == Screen::Hidden || current == Screen::Main || owner != pause_port)) {
-        Show(Screen::Shortcut, pause_port);
-        return nullptr;
-    }
-    if (!paused && !(main_menu && current == Screen::Main)) {
-        if (current != Screen::Hidden) Show(Screen::Hidden);
-        return nullptr;
-    }
-
+    if (!valid_context) Close();
     std::vector<Command> input;
     {
         std::lock_guard guard(input_lock);
         input.swap(commands);
     }
     for (const auto& command : input) {
+        if (!open.load(std::memory_order_acquire)) break;
         if (command.row >= 0 && command.row < Count) page.selected = command.row;
         switch (command.action) {
-            case Action::Open: Show(Screen::Pause, pause_port); return &page;
-            case Action::Cancel: Show(paused ? Screen::Shortcut : Screen::Hidden, owner); return nullptr;
-            case Action::Save: saving = true; return &page;
-            case Action::Up: page.selected = (page.selected + Count - 1) % Count; break;
-            case Action::Down: page.selected = (page.selected + 1) % Count; break;
-            case Action::Left: Step(-1); break;
-            case Action::Right: Step(1); break;
-            default: break;
+            case Action::Cancel: Close(); return nullptr;
+            case Action::Save: saving = true; break;
+            case Action::Left: Step(-1); page.save_error = false; break;
+            case Action::Right: Step(1); page.save_error = false; break;
+            case Action::Focus: break;
         }
     }
-    return MenuOpen() ? &page : nullptr;
+    return open.load(std::memory_order_acquire) ? &page : nullptr;
 }
 
 bool SavePending() { return saving; }
 
 void EndFrame() {
-    if (!drawn && screen.load(std::memory_order_relaxed) != Screen::Hidden) Show(Screen::Hidden);
+    if (!drawn && open.load(std::memory_order_relaxed)) Close();
     drawn = false;
     if (!saving) return;
     saving = false;
@@ -212,18 +155,15 @@ void EndFrame() {
         page.save_error = true;
         return;
     }
-    Show(screen == Screen::Pause ? Screen::Shortcut : Screen::Hidden, owner);
+    Close();
 }
 
 }  // namespace graphics
 
-bool MenuOpen() {
-    const auto current = graphics::screen.load(std::memory_order_acquire);
-    return current == graphics::Screen::Main || current == graphics::Screen::Pause;
-}
+bool MenuOpen() { return graphics::open.load(std::memory_order_acquire); }
 
-void OpenGraphicsSettings() {
-    if (!MenuOpen()) graphics::Show(graphics::Screen::Main);
+void OpenGraphicsSettings(bool pause) {
+    if (!MenuOpen()) graphics::Show(pause);
 }
 
 }  // namespace app

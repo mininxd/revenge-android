@@ -49,7 +49,9 @@ The recompiled XDK calculates surface, mip level and cube face addresses. The re
 
 ### Display proportions
 
-The 3D camera follows the Android window's aspect ratio, including 20:9, 21:9, and wider displays. Menus, HUD artwork, and videos retain their original 16:9 proportions in a centered area. Touch controls stay positioned across the display; the Graphics Settings touch targets follow the centered game UI.
+The 3D camera follows the Android window's aspect ratio, including 20:9, 21:9, and wider displays. Menus, HUD artwork, and videos retain their original 16:9 proportions in a centered area. Touch controls stay positioned across the display.
+
+Graphics Settings appears on the main menu with the subtitle “Adjust Display Settings”. Display Settings also appears after Options in the single-player, two-player, and tour pause menus. Both open a page made from the game's native Apt menu buttons, focus manager, highlights, title bar, and input callbacks. Use left/right to adjust a value, then select Save Changes or Cancel; B returns without saving. Touch players use the normal virtual controller. Changes are saved to the existing settings file, and a failed save keeps the page open without applying the draft.
 
 ### Installing game files
 

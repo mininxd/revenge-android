@@ -21,7 +21,6 @@ void Pad(int port, input::Pad& pad) {
     input::SeenPad(pad);
     if (port == 0) pad.connected = true;
     if (port == 0) input::Keyboard(pad);
-    app::graphics::FilterPad(port, pad);
 }
 
 void Rumble(int port, uint16_t& left, uint16_t& right) {

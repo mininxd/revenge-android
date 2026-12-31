@@ -17,6 +17,8 @@
 #include "host.h"
 #include "kernel/kernel.h"
 #include "touch_layout.h"
+#include "apt_menu_vm.h"
+#include "game/native_display_menu.h"
 
 using namespace touch;
 namespace fs = std::filesystem;
@@ -29,7 +31,7 @@ static Layout defaults;
 static int closed;
 static bool save_ok = true;
 static int saves;
-static std::vector<std::u16string> labels;
+static apt_test::VM apt_vm(memory);
 
 uint8_t* kernel::g_base = memory.data();
 uint8_t* mem::Base() { return kernel::g_base; }
@@ -48,26 +50,24 @@ bool app::TrySaveSettings() {
     return save_ok;
 }
 
-// Exercise the real stage hook with the game's drawing calls replaced by recorders.
+// Run the real hooks and emitted actions; replace only guest engine services.
 X86_EXTERN_FUNC(sub_00246C15);
-X86_FUNC(__imp__sub_00246C15) {
-    ctx.eax = 123;
-    ctx.esp += 4;
+X86_EXTERN_FUNC(sub_00092570);
+X86_EXTERN_FUNC(sub_00090250);
+uint32_t mem::AllocSystem(uint32_t size, uint32_t align) {
+    static uint32_t next = 0x100000;
+    next = (next + align - 1) & ~(align - 1);
+    const auto result = next; next += size; assert(next < memory.size()); return result;
 }
-X86_FUNC(sub_001CAD80) {
-    const auto count = X86_MEM16(X86_MEM32(ctx.esp + 4) + 4);
-    assert(count == 3 || count == 6);
-    ctx.esp += 12;
-}
-X86_FUNC(sub_001CB850) {
-    ctx.xmm[0].f[0] = float(std::char_traits<char16_t>::length(X86_PTR(char16_t, ctx.edx))) * .55f;
-    ctx.esp += 4;
-}
-X86_FUNC(sub_001CAF70) {
-    const auto run = X86_MEM32(ctx.esp + 4);
-    labels.emplace_back(X86_PTR(char16_t, X86_MEM32(run + 0x10)));
-    ctx.eax = 0;
-    ctx.esp += 16;
+X86_FUNC(__imp__sub_00246C15) { ctx.eax = 123; ctx.esp += 4; }
+X86_FUNC(__imp__sub_00092570) { ctx.eax = 456; ctx.esp += 20; }
+X86_FUNC(__imp__sub_00090250) { ctx.eax = 456; ctx.esp += 20; }
+X86_FUNC(sub_00247002) { ctx.eax = 0x30000; ctx.esp += 4; }
+X86_FUNC(sub_00252E03) {
+    assert(ctx.ecx == 0x46DDE0 && X86_MEM32(ctx.esp + 8) == 0x30000);
+    assert(X86_MEM32(ctx.esp + 12) == 0xFFFFFFFFu);
+    apt_vm.Run(X86_MEM32(ctx.esp + 4));
+    ctx.esp += 20;
 }
 void logx::Write(Level, const char* fmt, ...) {
     va_list ap;
@@ -195,96 +195,98 @@ static void CheckLayouts() {
 
 static void CheckGraphics() {
     namespace gfx = app::graphics;
+    using apt_test::Get;
     auto& settings = app::Get();
     auto& options = game::Opt();
-    options.touch_controls = false;
-    settings.render_percent = 50;
-    settings.fps_cap = 60;
-    settings.vsync = false;
-    settings.aniso = 0;
-    options.display_logs = 0;
-    options.present_mode = 2;
+    settings.render_percent = 50; settings.fps_cap = 60;
+    settings.vsync = false; settings.aniso = 0;
+    options.display_logs = 0; options.present_mode = 2; options.touch_controls = true;
+    saves = 0;
     kernel::W32(0x46D408, 0x10000);
-    kernel::W32(0x472770, 0x20000);
-    kernel::W32(0x472774, 0x21000);
-    kernel::W32(0x4EA7C4, 640);
-    kernel::W32(0x4EA7C8, 480);
+    auto select = [](int code) {
+        X86Context ctx{}; ctx.esp = 0x50000;
+        kernel::W32(ctx.esp + 4, 5); kernel::W32(ctx.esp + 12, 2); kernel::W32(ctx.esp + 16, code);
+        if (kernel::R32(0x5D817C) == 0x5D8C78) sub_00090250(ctx, memory.data());
+        else sub_00092570(ctx, memory.data());
+        assert(ctx.esp == 0x50014 && ctx.eax == 0);
+    };
+    apt_vm.select = select;
     auto stage = [] {
-        labels.clear();
-        X86Context ctx{};
-        ctx.esp = 0x40000;
+        X86Context ctx{}; ctx.esp = 0x40000;
         sub_00246C15(ctx, memory.data());
         assert(ctx.esp == 0x40004 && ctx.eax == 123);
         gfx::EndFrame();
+        apt_vm.LoadComponents();
     };
-    auto has = [](const char16_t* text) { return std::find(labels.begin(), labels.end(), text) != labels.end(); };
-    auto pad = [](int port, int button) {
-        input::Pad p{.connected = true};
-        if (button >= 0) p.analog[button] = 255;
-        gfx::FilterPad(port, p);
-        assert(p.connected && (button < 0 || !p.analog[button]));
+    auto text = [](int row, bool sub = false) {
+        return apt_vm.Path("gMainScreen.revengeDisplay" + std::to_string(row) +
+                           (sub ? ".text_mc.subLabel_txt.text" : ".text_mc.label_txt.text")).String();
     };
     Context(TouchMode::Menu, 4, true, true);
     kernel::W32(0x5D817C, 0x5D8FA0);
-    app::OpenGraphicsSettings();
-    pad(0, 0);  // held A from main menu must not immediately save
+    apt_vm.Setup(true);
     stage();
-    assert(app::MenuOpen() && has(u"GRAPHICS SETTINGS") && has(u"50%") && saves == 0);
-    Key(SDL_SCANCODE_RIGHT);
-    Key(SDL_SCANCODE_TAB);
-    Key(SDL_SCANCODE_LEFT);
-    stage();
-    assert(has(u"60%") && has(u"30 FPS") && settings.render_percent == 50);
-    Key(SDL_SCANCODE_ESCAPE);
-    stage();
+    assert(apt_vm.Path("gMainScreen.btnOnline.text_mc.subLabel_txt.text").String() == "Adjust Display Settings");
+    assert(apt_vm.Path("gMainScreen.btnMulti.text_mc.subLabel_txt.text").String() == "original subtitle");
+    const auto old_items = apt_vm.Path("gFM.m_arrItems"), old_handler = apt_vm.Path("gEH.m_LocalEventHandler");
+    select(2); stage(); stage();
+    assert(app::MenuOpen() && text(0) == "RENDER SCALE" && text(0, true) == "< 50% >" && saves == 0);
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == 7);
+    assert(!apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
+    assert(!Frame().empty()); // native menus retain the virtual controller
+    apt_vm.Key("RIGHT"); apt_vm.Key("DOWN"); apt_vm.Key("LEFT"); stage();
+    assert(text(0, true) == "< 60% >" && text(1, true) == "< 30 FPS >" && settings.render_percent == 50);
+    apt_vm.Key("MENUPAGEBACK"); stage();
     assert(!app::MenuOpen() && settings.fps_cap == 60 && saves == 0);
+    assert(apt_vm.Components() == 0);
+    assert(apt_vm.Path("gFM.m_arrItems") == old_items && apt_vm.Path("gEH.m_LocalEventHandler") == old_handler);
+    assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2 && apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
 
-    kernel::W32(0x5D817C, 0x5D8C78);
-    kernel::W32(0x5D8C9C, 1);
+    kernel::W32(0x5D817C, 0x5D8C78); kernel::W32(0x5D8C9C, 1);
     for (auto id : {0x1D, 0x1E, 0x1F}) {
+        const bool multiplayer = id == 0x1E;
         Context(TouchMode::Menu, id, false, true, false, true);
+        apt_vm.Setup(false, multiplayer);
+        const auto original = apt_vm.Path("gFM.m_arrItems");
+        const auto retry = apt_vm.Path(multiplayer ? "gMainScreen.quit_btn" : "gMainScreen.retry_btn");
+        stage(); stage(); stage();
+        assert(apt_vm.Path("gFM.m_nInputs").Number() == (multiplayer ? 4 : 5));
+        assert(Get(original, "2") == apt_vm.Path("gMainScreen.revengeDisplayButton"));
+        assert(Get(original, "3") == retry);
+        assert(apt_vm.Path("gMainScreen.resume_btn._y").Number() == 252);
+        assert(apt_vm.Path("gMainScreen.revengeDisplayButton._visible").Bool());
+        assert(apt_vm.Components() == 1);
+        // Repeated Apt passes must not insert or move another row.
+        stage(); assert(apt_vm.Path("gMainScreen.resume_btn._y").Number() == 252);
+        apt_vm.Method(apt_vm.Path("gFM"), "selectItemByIdx", {2});
+        apt_vm.Method(apt_vm.Path("gFM"), "handleDefaultInputs", {apt_vm.Path("INPUTCODE.MENUPAGEFORWARD")});
+        stage(); stage();
+        assert(app::MenuOpen() && text(0).find("50%") != std::string::npos);
+        for (int i = 0; i < gfx::Count; ++i) { apt_vm.Key("RIGHT"); apt_vm.Key("DOWN"); }
         stage();
-        assert(gfx::ShortcutVisible() && has(u"Y"));
+        assert(text(0).find("60%") != std::string::npos && text(1).find("90 FPS") != std::string::npos);
+        save_ok = false;
+        apt_vm.Key("MENUPAGEFORWARD"); stage(); stage();
+        assert(app::MenuOpen() && settings.fps_cap == 60 && options.display_logs == 0 && saves == 0);
+        assert(apt_vm.Path("gStdTitle.screen.subtitle").String().starts_with("CANNOT SAVE"));
+        save_ok = true;
+        apt_vm.Key("MENUPAGEFORWARD"); stage(); stage();
+        assert(!app::MenuOpen() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 90);
+        assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
+        assert(options.touch_controls && options.present_mode == 2 && options.dynamic_target_fps == 90);
+        assert(apt_vm.Path("gFM.m_arrItems") == original && apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2);
+        assert(apt_vm.Path("gMainScreen.revengeDisplayButton._visible").Bool());
+        settings.render_percent = 50; settings.fps_cap = 60; settings.vsync = false; settings.aniso = 0;
+        options.display_logs = 0; saves = 0;
     }
-    pad(0, -1);
-    pad(0, 3);
-    stage();
-    assert(app::MenuOpen() && !options.touch_controls);
-    pad(0, -1);
-    pad(0, 1);
-    stage();
-    assert(gfx::ShortcutVisible() && !app::MenuOpen());
-    options.touch_controls = true;
-    auto tap_stage = [](float x, float y) {
-        const float width = std::min(screen.x, screen.y * 16 / 9);
-        Tap({(screen.x - width) / 2 + x * width / 640, y * screen.y / 480});
-    };
-    tap_stage(320, 426);
-    stage();
-    assert(app::MenuOpen() && Frame().empty());
-    for (int i = 0; i < gfx::Count; ++i) tap_stage(gfx::kValueX + gfx::kArrowSpace, gfx::RowBox(i).y + 30);
-    stage();
-    assert(has(u"60%") && has(u"90 FPS") && has(u"ON") && has(u"2X") && has(u"COMPACT"));
-    save_ok = false;
-    tap_stage(510, 440);
-    stage();
-    stage();
-    assert(app::MenuOpen() && settings.fps_cap == 60 && options.display_logs == 0 && saves == 0);
-    assert(std::any_of(labels.begin(), labels.end(), [](const auto& s) { return s.starts_with(u"CANNOT SAVE"); }));
-    save_ok = true;
-    pad(0, -1);
-    pad(0, 0);
-    stage();
-    assert(gfx::ShortcutVisible() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 90);
-    assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
-    assert(options.touch_controls && options.present_mode == 2 && options.dynamic_target_fps == 90);
-    kernel::W32(0x5D8C9C, 2);  // restart confirmation
-    stage();
-    assert(!gfx::ShortcutVisible() && labels.empty());
+    // A forced transition cancels the draft without restoring focus into a new screen.
+    select(game::display::kOpen); stage(); stage();
+    assert(app::MenuOpen());
+    kernel::W32(0x5D8C9C, 2); stage(); assert(!app::MenuOpen() && saves == 0);
     kernel::W32(0x5D8C9C, 1);
-    Context(TouchMode::Menu, 0x19, false, true);
-    stage();
-    assert(!gfx::ShortcutVisible() && labels.empty());
+    Context(TouchMode::Menu, 0x19, false, true); stage();
+    // Restore the normal test context for the remaining layout checks.
+    Context(TouchMode::Menu, 4, true, true);
 }
 
 int main(int argc, char** argv) {

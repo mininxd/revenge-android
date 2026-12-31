@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "app/app.h"
-#include "common/aspect.h"
 #include "common/graphics_menu.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -82,8 +81,6 @@ struct Finger {
 // The Vulkan thread draws a snapshot so it never holds the lock while emitting quads.
 std::mutex lock;
 std::vector<Finger> fingers;
-SDL_FingerID graphics_finger{};
-app::graphics::Command graphics_press;
 View view;
 Layout before;
 TouchMode current = TouchMode::Loading;
@@ -113,7 +110,6 @@ std::filesystem::path File() { return app::ExeDir() / "adjustable.cfg"; }
 
 void Clear() {
     fingers.clear();
-    graphics_press = {};
     pulse.fill(0);
     view.held.fill(false);
     view.stick = {};
@@ -524,50 +520,6 @@ bool Key(const SDL_KeyboardEvent& e, uint64_t now) {
     } else return false;
     return true;
 }
-
-bool GraphicsEvent(const SDL_Event& e) {
-    using app::graphics::Action;
-    using app::graphics::Submit;
-    const bool open = app::MenuOpen();
-    if (view.editing || (!open && !app::graphics::ShortcutVisible())) {
-        graphics_press = {};
-        return false;
-    }
-    if (e.type == SDL_EVENT_KEY_DOWN) {
-        const auto code = e.key.scancode;
-        if (!open) {
-            if (code != SDL_SCANCODE_Y) return false;
-            if (!e.key.repeat) Submit({Action::Open});
-        } else if (code == SDL_SCANCODE_TAB) {
-            Submit({(e.key.mod & SDL_KMOD_SHIFT) ? Action::Up : Action::Down});
-        } else if (code == SDL_SCANCODE_UP) Submit({Action::Up});
-        else if (code == SDL_SCANCODE_DOWN) Submit({Action::Down});
-        else if (code == SDL_SCANCODE_LEFT) Submit({Action::Left});
-        else if (code == SDL_SCANCODE_RIGHT) Submit({Action::Right});
-        else if (!e.key.repeat && (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_SPACE)) Submit({Action::Save});
-        else if (!e.key.repeat && (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_AC_BACK)) Submit({Action::Cancel});
-        return true;
-    }
-
-    // Invert both the presentation fit and the guest UI's 16:9 safe area.
-    const auto size = app::Output();
-    if (!size.width || !size.height) return open;
-    const float aspect = game::Aspect();
-    const auto frame = game::aspect::UiFrame(float(size.width), float(size.height), aspect);
-    const float x = (e.tfinger.x * size.width - frame.x) * 640 / frame.w;
-    const float y = (e.tfinger.y * size.height - frame.y) * 480 / frame.h;
-    const auto hit = app::graphics::Hit(x, y, open);
-    if (e.type == SDL_EVENT_FINGER_DOWN && hit.action != Action::None && graphics_press.action == Action::None) {
-        graphics_finger = e.tfinger.fingerID;
-        graphics_press = hit;
-        return true;
-    }
-    if (graphics_press.action == Action::None || e.tfinger.fingerID != graphics_finger) return open;
-    if (e.type == SDL_EVENT_FINGER_UP && graphics_press == hit) Submit(hit);
-    if (e.type != SDL_EVENT_FINGER_MOTION) graphics_press = {};
-    return true;
-}
-
 }  // namespace
 
 void Init() {
@@ -603,7 +555,6 @@ bool OnEvent(const SDL_Event& e) {
         e.type != SDL_EVENT_FINGER_CANCELED && e.type != SDL_EVENT_FINGER_MOTION) return false;
     if (!host::Foreground()) return false;
     std::lock_guard guard(lock);
-    if (GraphicsEvent(e)) return true;
     if (!game::Opt().touch_controls || !ready || view.screen.x < 64 || view.screen.y < 64) return false;
     SyncMode();
     const uint64_t now = SDL_GetTicks();
@@ -635,7 +586,7 @@ bool Shown() {
 }
 
 void Apply(int port, input::Pad& pad) {
-    if (port != 0 || !game::Opt().touch_controls || app::MenuOpen()) return;
+    if (port != 0 || !game::Opt().touch_controls) return;
     std::lock_guard guard(lock);
     if (!ready) return;
     SyncMode();
@@ -669,7 +620,7 @@ void Apply(int port, input::Pad& pad) {
 }
 
 void BuildOverlay(std::vector<Quad>& out, float w, float h) {
-    if (w < 64 || h < 64 || app::MenuOpen()) return;
+    if (w < 64 || h < 64) return;
     const uint32_t logs_mode = std::min<uint32_t>(game::Opt().display_logs, 3u);
     const bool touch_enabled = game::Opt().touch_controls;
     if (!touch_enabled && logs_mode == 0u) return;

@@ -693,13 +693,11 @@ void PatchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, size_t n
         if (touch) ApplyUiPatches(xbox, file_pos, dst, n, kTouchPatches, std::size(kTouchPatches));
         ApplyUiPatches(xbox, file_pos, dst, n, kMainUsPatches, std::size(kMainUsPatches));
     } else if (HasFileSuffixI(xbox, "FEMAIN.BIN")) {
-        // Hide CarSelect "$FECAMERA" labels and "rstick" (R) icon prompts, and clear MainMenu btnOnline sub-label.
+        // Hide CarSelect "$FECAMERA" labels and "rstick" (R) icon prompts.
         static constexpr uint8_t kFeCamExp[] = {'$', 'F', 'E', 'C', 'A', 'M', 'E', 'R', 'A', 0};
         static constexpr uint8_t kFeCamRep[] = {0,   'F', 'E', 'C', 'A', 'M', 'E', 'R', 'A', 0};
         static constexpr uint8_t kRsExp[]    = {'r', 's', 't', 'i', 'c', 'k', 0};
         static constexpr uint8_t kRsRep[]    = {0,   's', 't', 'i', 'c', 'k', 0};
-        static constexpr uint8_t kOnSubExp[] = {'$', 'F', 'E', '2', 'T', 'O', '6', 'P', 'L', 'A', 'Y', 'E', 'R', 'S', 0};
-        static constexpr uint8_t kOnSubRep[] = {0,   'F', 'E', '2', 'T', 'O', '6', 'P', 'L', 'A', 'Y', 'E', 'R', 'S', 0};
         static constexpr UiPatch kTouchPatches[] = {
             {0x39CD64, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
             {0x39CDEC, kFeCamExp,  kFeCamRep,  sizeof(kFeCamExp)},
@@ -710,9 +708,7 @@ void PatchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, size_t n
             {0x39CE78, kRsExp,     kRsRep,     sizeof(kRsExp)},
             {0x39CEC8, kRsExp,     kRsRep,     sizeof(kRsExp)},
         };
-        static constexpr UiPatch kGraphicsSubtitle{0x1C45B8, kOnSubExp, kOnSubRep, sizeof(kOnSubExp)};
         if (touch) ApplyUiPatches(xbox, file_pos, dst, n, kTouchPatches, std::size(kTouchPatches));
-        ApplyUiPatches(xbox, file_pos, dst, n, &kGraphicsSubtitle, 1);
     }
 }
 
