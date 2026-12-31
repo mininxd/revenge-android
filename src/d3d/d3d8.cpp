@@ -731,6 +731,7 @@ void RotateBuffers() {
 HLE_STDCALL(D3DDevice_Swap, 1) {
     surface_sync::RegisterGameThread();
     game::WaitWhileUnfocused();
+    if (game::Opt().touch_controls) game::UpdateTouchTelemetry();
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after

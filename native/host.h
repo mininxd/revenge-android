@@ -126,7 +126,7 @@ void RequestLowMemoryTrim();
 
 // the touch controls and SDL's keyboard and mouse (touch.cpp)
 namespace touch {
-// Native Vulkan 2D overlay primitive (mode 0 = textured SVG/font atlas, mode 1 = SDF rounded panel/border)
+// Mode 0: SVG/font atlas. Mode 1: rounded panel/border. Mode 2: progress ring.
 struct Quad {
     float x0, y0, x1, y1;
     float u0, v0, u1, v1;
@@ -136,19 +136,15 @@ struct Quad {
     float br, bg, bb, ba;
     uint32_t mode;
 };
+void Init();
 // main thread, every input event; true when the touch controls took it
 bool OnEvent(const SDL_Event& e);
 // the touch controls' buttons and stick onto port 0's pad, before the game reads it
 void Apply(int port, input::Pad& pad);
-bool WeightTransferHeld(const input::Pad& pad);
-void CaptureModControls(input::Pad& pad, float steer, const input::Pad* exclusive_pad = nullptr);
-bool RadioControlHeld(input::Pad& pad, bool next, bool strip_from_pad);
 // render thread: emit all visible touch controls / custom editor quads (zero ImGui)
 void BuildOverlay(std::vector<Quad>& out, float screen_w, float screen_h);
 // any touch on the screen active / fading in
 bool Shown();
-// main thread, each turn of the event loop: what the input asks of the window (the on-screen keyboard)
-void Pump();
 // the view turns as the mouse turns it, in mouse counts, while the game is in play
 void AddLook(float dx, float dy);
 bool LookActive();  // in play, in front, no menu or panel up
@@ -157,20 +153,7 @@ bool Firing();      // a fire button of the touch controls, or a controller's ri
 void PadUsed();
 // clear all held touch fingers & keyboard keys (on overlay open/close or window focus loss)
 void ClearAllInputs();
-// the layout's settings in the game's options (src/common/menu.cpp), saved at once
-const char* LayoutName();
-void StepLayout(int step);
-uint32_t ControlsOpacity();  // percent
-void StepOpacity(int step);
-uint32_t ControlsSize();  // percent of each control's own size
-void StepSize(int step);
-void EditLayout();  // custom native Vulkan editor over the screen to drag/resize/hide controls
-void ResetLayout(); // reset touch control positions, sizes, and visibility to default
-void ResetHints();  // reset first-time touch spotlight hints (Turbo / Special)
-const char* SkinName();  // OUTLINE, FILLED WHITE, FILLED DARK
-void StepSkin(int step);
-const char* StickModeName();
-void StepStickMode(int step);
+void EditLayout();
 // render thread, once: rasterize SVG skins + crisp UI font into RGBA atlas
 bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h);
 void SetSkinReady(bool ready);

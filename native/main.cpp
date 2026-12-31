@@ -846,6 +846,7 @@ int main(int, char**) {
     }
 
     input::Init();
+    touch::Init();
     if (app::kGame.window) app::kGame.window(g_window);
     if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), (app::ExeDir() / "hdd").string())) {
         logx::SaveCrashReport("Fatal Startup Error", "kernel::Boot failed to initialize game / memory / sections");
@@ -894,7 +895,6 @@ int main(int, char**) {
         }
         const uint64_t now_ms = SDL_GetTicks();
         if (now_ms >= next_pump_ms) {
-            touch::Pump();
             audio::Tick();
             next_pump_ms = now_ms + 100u;
         }

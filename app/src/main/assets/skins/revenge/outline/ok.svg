@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="480" viewBox="0 0 285 120" role="img" aria-label="OK">
+  <title>OK</title>
+  <g transform="matrix(1 0 -.21 1 12.6 0)">
+    <path fill="none" stroke="white" stroke-width="4" d="M44 10H254Q263 10 263 19V88Q263 92 260 95L248 107Q245 110 241 110H31Q22 110 22 101V32Q22 28 25 25L37 13Q40 10 44 10Z"/>
+    <g fill="white" fill-rule="evenodd" transform="translate(91.5 35) scale(1.14)">
+      <path d="M12 0H30Q42 0 42 12V32Q42 44 30 44H12Q0 44 0 32V12Q0 0 12 0ZM16 10Q12 10 12 14V30Q12 34 16 34H26Q30 34 30 30V14Q30 10 26 10Z"/>
+      <path d="M47 0H59V17L74 0H89L69 21 90 44H74L61 29 59 31V44H47Z"/>
+    </g>
+  </g>
+</svg>

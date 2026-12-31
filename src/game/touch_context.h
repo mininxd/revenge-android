@@ -15,6 +15,11 @@ enum class UiContext : uint8_t {
     FmvSkippable = 5,
 };
 
+// The renderer also uses UiContext to select full-resolution guest draws and post effects.
+// Changing touch layouts must not change the rendering path.
+enum class TouchMode : uint8_t { Loading, Title, Menu, Driving, Movie, LockedMovie };
+void UpdateTouchTelemetry();
+
 struct TouchTelemetry {
     struct NavVectorIcon {
         int8_t btn_id = -1;
@@ -23,6 +28,7 @@ struct TouchTelemetry {
     };
 
     std::atomic<uint8_t> ui_context{static_cast<uint8_t>(UiContext::Gameplay)};
+    std::atomic<TouchMode> controls{TouchMode::Loading};
     std::atomic<uint32_t> up_ring_va{0};
     std::atomic<uint32_t> up_ring_bytes{0};
     std::atomic<bool> in_city_map{false};

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-label="NOS, boost">
+  <title>NOS</title>
+  <g transform="rotate(28 64 64)">
+    <path fill="none" stroke="white" stroke-width="5" stroke-linejoin="round" d="M54 37V29H74V37C84 40 89 46 89 56V92Q89 106 75 106H53Q39 106 39 92V56C39 46 44 40 54 37Z"/>
+    <path stroke="white" stroke-width="6" d="M64 20V28M49 19H79"/>
+    <path fill="white" d="M63 48H76L66 66H78L55 96 61 75H50Z"/>
+  </g>
+  <circle cx="64" cy="64" r="58" fill="none" stroke="white" stroke-width="4"/>
+</svg>

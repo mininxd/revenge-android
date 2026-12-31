@@ -3205,7 +3205,6 @@ private:
     bool ramp_dirty_ = false;
     Image skin_;  // the touch controls' button skins (touch.cpp), made once
     bool skin_tried_ = false;
-    uint64_t skin_revision_ = 0;
     Image xbox_btns_[kBtnStyleCount][kXbBtnCount];  // 64x64 HD prompt icons (0=Xbox, 1=PlayStation)
     std::vector<uint8_t> xbox_btn_rgba_[kBtnStyleCount][kXbBtnCount];  // 64x64 CPU RGBA copies for HD font atlas compositing
     bool gamma_ = false;
@@ -8437,9 +8436,32 @@ void VulkanBackend::UploadGammaRamp() {
     Transition(lut_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
-// Touch controls are disabled for initial gamepad-first bring-up.
 void VulkanBackend::UploadSkin() {
+    if (skin_tried_ || !game::Opt().touch_controls) return;
     skin_tried_ = true;
+    touch::SetSkinReady(false);
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    if (!touch::LoadSkin(rgba, w, h)) return;
+    constexpr auto usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (!CreateImage(skin_, VK_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, 1, usage, VK_IMAGE_VIEW_TYPE_2D) || !skin_.view) {
+        if (skin_.image) Destroy(skin_);
+        LOGE("touch: could not allocate the overlay texture");
+        return;
+    }
+    EndRender();
+    const auto staging = Upload(rgba.size(), tex_copy_align_);
+    if (!staging.cpu) {
+        Destroy(skin_);
+        skin_tried_ = false;
+        return;
+    }
+    std::memcpy(staging.cpu, rgba.data(), rgba.size());
+    Transition(skin_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkBufferImageCopy copy{staging.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {w, h, 1}};
+    vkCmdCopyBufferToImage(Cb(), staging.buf, skin_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    Transition(skin_, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    touch::SetSkinReady(true);
 }
 
 void VulkanBackend::UploadXboxButtons() {

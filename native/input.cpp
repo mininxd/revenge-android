@@ -20,7 +20,6 @@
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
-#include "game/touch_context.h"
 #include "host.h"
 
 namespace input {
@@ -127,9 +126,7 @@ struct Loose {
 };
 std::unordered_map<int, Loose> g_loose;
 
-// Post-overlay anti-stuck-button latch: if any gamepad/loose/touch button was still physically held
-// (or missed ACTION_UP due to overlay focus change) when an overlay closes, suppress it until it
-// actually reads released, plus a brief grace window blocking Confirm (A) so closing never clicks behind.
+// Keep physical buttons held across the editor from activating the menu on close.
 std::atomic<bool> g_overlay_latch_armed{false};
 std::atomic<uint64_t> g_overlay_close_grace_until_ms{0};
 uint16_t g_suppress_buttons = 0;
@@ -323,11 +320,11 @@ Pad Poll(int port) {
         std::lock_guard lock(g_lock);
         if (SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr) Read(pad, p);
     }
-    // a controller pushed past a rest, not just plugged in
     if (port == 0) MergeLoose(p);
     ShapeSticks(p);
-    if (app::kGame.pad) app::kGame.pad(port, p);
     if (port == 0) {
+        // XInputGetState and the SDK's background device checks can poll concurrently.
+        std::lock_guard lock(g_lock);
         if (g_overlay_latch_armed.exchange(false, std::memory_order_acq_rel)) {
             g_suppress_buttons |= p.buttons;
             for (int i = 0; i < 8; ++i) {
@@ -347,7 +344,17 @@ Pad Poll(int port) {
                 }
             }
         }
+        if (InputNowMs() < g_overlay_close_grace_until_ms.load(std::memory_order_relaxed)) {
+            p.analog[0] = p.analog[1] = 0;
+        }
     }
+    if (port == 0 && game::Opt().touch_controls) {
+        const auto pushed = [](int16_t v) { return std::abs(int(v)) > 16000; };
+        if (p.buttons || std::any_of(std::begin(p.analog), std::end(p.analog), [](uint8_t v) { return v > 64; }) ||
+            pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
+        touch::Apply(port, p);
+    }
+    if (app::kGame.pad) app::kGame.pad(port, p);
     return p;
 }
 

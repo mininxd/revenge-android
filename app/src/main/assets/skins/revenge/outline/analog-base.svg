@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 192 192" role="img" aria-label="Analog stick range">
+  <title>Analog stick range</title>
+  <circle cx="96" cy="96" r="88" fill="none" stroke="white" stroke-width="4"/>
+  <path fill="white" d="M96 19L109 32H83ZM173 96L160 109V83ZM96 173L83 160H109ZM19 96L32 83V109Z"/>
+  <path stroke="white" stroke-width="3" d="M35 35L43 43M157 35L149 43M157 157L149 149M35 157L43 149"/>
+</svg>

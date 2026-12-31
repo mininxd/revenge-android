@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Crashbreaker B (Outline)">
+  <g id="btn-crashbreaker" transform="scale(4)">
+    <circle cx="64" cy="64" r="52" fill="none" stroke="#FFFFFF" stroke-width="3.2"/>
+    <path d="M45 38H69Q82 38 82 50Q82 59 74 62.5Q85 65.5 85 76.5Q85 90 70 90H45ZM57 47V58.5H66Q71 58.5 71 52.75Q71 47 66 47ZM57 67V81H67.5Q73.5 81 73.5 74Q73.5 67 67.5 67Z" fill="#FFFFFF" fill-rule="evenodd"/>
+  </g>
+</svg>

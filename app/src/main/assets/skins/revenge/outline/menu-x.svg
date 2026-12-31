@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Menu X (Outline)">
+  <g id="btn-menu-x" transform="scale(4)">
+    <circle cx="64" cy="64" r="52" fill="none" stroke="#FFFFFF" stroke-width="3.2"/>
+    <path d="M43 39H56.5L64 53.5L71.5 39H85L71 63.5L86 89H72.5L64 72.5L55.5 89H42L57 63.5Z" fill="#FFFFFF"/>
+  </g>
+</svg>

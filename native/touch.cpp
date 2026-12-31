@@ -1,12 +1,18 @@
-// Gamepad-first input/touch stub: touchscreen controls are intentionally disabled for initial bring-up.
 #include "common/mouse_keyboard.h"
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
+#include <cmath>
+#include <mutex>
 #include <string>
 #include <vector>
 
+#include "app/app.h"
+#include "common/options.h"
+#include "core/log.h"
 #include "host.h"
+#include "touch_layout.h"
 
 namespace input {
 
@@ -29,8 +35,6 @@ int PressedKey() { return 0; }
 bool PanelKey(int) { return false; }
 bool HudKey(int) { return false; }
 std::string ButtonKey(int) { return {}; }
-bool TouchActive() { return false; }
-std::string TouchName(int) { return {}; }
 
 void SeenPad(const Pad&) {}
 void SetMenu(bool) {}
@@ -48,36 +52,422 @@ std::u16string TakeChars() { return {}; }
 
 namespace touch {
 
-void ClearAllInputs() {}
-bool OnEvent(const SDL_Event&) { return false; }
-void Pump() {}
-void PadUsed() {}
-void Apply(int, input::Pad&) {}
-bool RadioControlHeld(const input::Pad&, bool, bool) { return false; }
-bool WeightTransferHeld(const input::Pad&) { return false; }
-void CaptureModControls(const input::Pad&, float, const input::Pad*) {}
+void Draw(const View& view, std::vector<Quad>& out);
+
+namespace {
+
+enum class Role { Button, Skip, Tool, Toolbar, Drag, Pinch };
+
+struct Finger {
+    SDL_FingerID id;
+    Point point;
+    uint64_t down;
+    Role role = Role::Button;
+    Control button = Count;
+    Tool tool = ToolCount;
+    Point offset{};
+    float distance = 0, radius = 0;
+};
+
+// SDL writes finger state; the game and the XAPI device poller both read it.
+// The Vulkan thread draws a snapshot so it never holds the lock while emitting quads.
+std::mutex lock;
+std::vector<Finger> fingers;
+View view;
+Layout before;
+TouchMode current = TouchMode::Loading;
+bool ready = false;
+bool using_touch = true;
+float fade_from = 1;
+uint64_t fade_start = 0;
+std::array<uint64_t, Count> pulse{};
+uint64_t skip_until = 0;
+bool skip_sent = false;
+constexpr uint64_t kHoldMs = 850;
+
+std::filesystem::path File() { return app::ExeDir() / "adjustable.cfg"; }
+
+void Clear() {
+    fingers.clear();
+    pulse.fill(0);
+    view.held.fill(false);
+    view.stick = {};
+    view.skip = 0;
+    skip_until = 0;
+    skip_sent = false;
+}
+
+float Alpha(uint64_t now) {
+    if (view.editing) return 1;
+    const float t = std::min(1.f, float(now - fade_start) / 200);
+    return fade_from + ((using_touch ? 1.f : 0.f) - fade_from) * t * (2 - t);
+}
+
+void SetTouch(bool active, uint64_t now) {
+    if (using_touch == active) return;
+    fade_from = Alpha(now);
+    fade_start = now;
+    using_touch = active;
+}
+
+void SyncMode() {
+    const auto mode = game::Telemetry().controls.load(std::memory_order_relaxed);
+    if (mode == current) return;
+    current = mode;
+    if (!view.editing) {
+        Clear();  // A held throttle or skip must never confirm the next screen.
+        view.mode = mode;
+    }
+}
+
+void Open() {
+    Clear();
+    before = view.layout;
+    view.editing = true;
+    view.selected = Count;
+    view.focus = ToolCount;
+    view.save_error = false;
+    view.mode = current == TouchMode::Driving ? current : TouchMode::Menu;
+    view.toolbar = {view.screen.x * .5f, view.screen.y * .18f};
+}
+
+bool SaveLayout() {
+    view.save_error = !view.layout.Save(File());
+    if (view.save_error) LOGW("touch: could not save %s", File().c_str());
+    return !view.save_error;
+}
+
+void Close(bool save) {
+    if (save && !SaveLayout()) return;
+    if (!save) view.layout = before;
+    Clear();
+    view.mode = current;
+    view.editing = false;
+    view.selected = Count;
+    view.focus = ToolCount;
+    view.save_error = false;
+    input::NotifyOverlayClosed();
+}
+
+void SwapMode() {
+    auto& analog = view.mode == TouchMode::Driving ? view.layout.analog : view.layout.menu_analog;
+    analog = !analog;
+    Clear();
+    if (!view.editing && !SaveLayout()) Open();
+}
+
+void Activate(Tool tool) {
+    const Control id = view.selected;
+    switch (tool) {
+        case Smaller:
+        case Larger:
+            if (id != Count) view.layout.Resize(id, view.layout.places[id].radius * (tool == Larger ? 1.1f : 1 / 1.1f), view.screen);
+            break;
+        case Snap: view.layout.snap = !view.layout.snap; break;
+        case Page:
+            view.mode = view.mode == TouchMode::Menu ? TouchMode::Driving : TouchMode::Menu;
+            view.selected = Count;
+            break;
+        case Hide:
+            if (id != Count && buttons[id].optional) view.layout.places[id].hidden ^= true;
+            else view.layout.hidden ^= true;
+            break;
+        case Reset:
+            view.layout = Layout{};
+            view.selected = Count;
+            break;
+        case Save: Close(true); break;
+        case Cancel: Close(false); break;
+        default: break;
+    }
+}
+
+void Slide(float x, const Toolbar& bar) {
+    const float ratio = std::clamp((x - bar.track.x) / bar.track.w, 0.f, 1.f);
+    view.layout.opacity = 10 + int(std::round(90 * ratio));
+}
+
+float Distance(Point a, Point b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+void BeginEdit(Finger f) {
+    const Toolbar bar(view.screen, view.toolbar);
+    view.focus = ToolCount;
+    if (!fingers.empty()) {
+        const Finger& first = fingers.front();
+        if (fingers.size() != 1 || first.role != Role::Drag) return;
+        f.role = Role::Pinch;
+        f.button = first.button;
+        f.distance = std::max(1.f, Distance(f.point, first.point));
+        f.radius = view.layout.places[f.button].radius;
+    } else if (bar.panel.Contains(f.point)) {
+        f.role = Role::Toolbar;
+        f.offset = {f.point.x - bar.panel.Center().x, f.point.y - bar.panel.y};
+        for (int i = 0; i < ToolCount; ++i) {
+            if (!bar.tools[i].Contains(f.point)) continue;
+            f.role = Role::Tool;
+            f.tool = view.focus = Tool(i);
+            if (f.tool == Opacity) Slide(f.point.x, bar);
+            break;
+        }
+    } else {
+        f.button = view.layout.Hit(f.point, view.screen, view.mode, true);
+        view.selected = f.button;
+        if (f.button == Count) return;
+        f.role = Role::Drag;
+        const Point c = view.layout.Bounds(f.button, view.screen).Center();
+        f.offset = {f.point.x - c.x, f.point.y - c.y};
+    }
+    fingers.push_back(f);
+}
+
+void Move(Finger& f, Point p) {
+    f.point = p;
+    if (f.role == Role::Tool && f.tool == Opacity) Slide(p.x, Toolbar(view.screen, view.toolbar));
+    if (f.role == Role::Toolbar) view.toolbar = {p.x - f.offset.x, p.y - f.offset.y};
+    if (f.role == Role::Drag || f.role == Role::Pinch) {
+        if (fingers.size() == 2) {
+            const Finger& pinch = fingers.back();
+            const float scale = Distance(pinch.point, fingers.front().point) / pinch.distance;
+            view.layout.Resize(f.button, pinch.radius * scale, view.screen);
+        } else if (f.role == Role::Drag) {
+            view.layout.Move(f.button, {p.x - f.offset.x, p.y - f.offset.y}, view.screen);
+        }
+    }
+    if (f.role != Role::Button) return;
+    if (f.button == Stick) {
+        const Rect b = view.layout.Bounds(Stick, view.screen);
+        const float dx = p.x - b.Center().x, dy = b.Center().y - p.y;
+        const float radius = std::max(std::hypot(dx, dy), b.w * .36f);
+        view.stick = {dx / radius, dy / radius};
+    } else if (f.button == Left || f.button == Right || (f.button >= Up && f.button <= DRight)) {
+        const Control next = view.layout.Hit(p, view.screen, view.mode, false);
+        if (next != f.button && (next == Left || next == Right || (next >= Up && next <= DRight))) {
+            pulse[f.button] = 0;
+            f.button = next;
+        }
+    }
+}
+
+void DownAt(SDL_FingerID id, Point p, uint64_t now) {
+    SetTouch(true, now);
+    Finger f{id, p, now};
+    if (view.editing) return BeginEdit(f);
+    if (current == TouchMode::Movie && !view.layout.hidden) {
+        f.role = Role::Skip;
+    } else {
+        f.button = view.layout.Hit(p, view.screen, current, false);
+        if (f.button == Count) return;
+        if (f.button == Stick && std::any_of(fingers.begin(), fingers.end(), [](const Finger& other) {
+                return other.button == Stick;
+            })) return;
+        // The XAPI connection poller also calls Poll. Keep brief taps observable
+        // for a game frame instead of consuming them on the first host poll.
+        if (buttons[f.button].key >= 0 && f.button != Drift) pulse[f.button] = now + 40;
+        if (f.button == Drift) pulse[Drift] = now + 86;
+    }
+    fingers.push_back(f);
+    Move(fingers.back(), p);
+}
+
+void Release(Finger f, Point p, bool canceled) {
+    if (f.button == Stick) view.stick = {};
+    if (f.role == Role::Tool) view.focus = ToolCount;
+    if (f.role == Role::Drag || f.role == Role::Pinch) {
+        if (!fingers.empty()) {
+            auto& other = fingers.front();
+            other.role = Role::Drag;
+            const auto center = view.layout.Bounds(other.button, view.screen).Center();
+            other.offset = {other.point.x - center.x, other.point.y - center.y};
+        }
+        return;
+    }
+    if (canceled) {
+        if (f.button != Count) pulse[f.button] = 0;
+        if (f.role == Role::Skip) skip_until = 0;
+        return;
+    }
+    if (f.role == Role::Tool) {
+        const Toolbar bar(view.screen, view.toolbar);
+        if (f.tool == Opacity) Slide(p.x, bar);
+        else if (bar.tools[f.tool].Contains(p)) Activate(f.tool);
+    } else if (f.role == Role::Button && view.layout.Bounds(f.button, view.screen).Contains(p)) {
+        if (f.button == Settings) Open();
+        else if (f.button == Swap) SwapMode();
+    }
+}
+
+void UpdateHeld(uint64_t now) {
+    for (int i = 0; i < Count; ++i) view.held[i] = now < pulse[i];
+    view.skip = 0;
+    for (const auto& f : fingers) {
+        if (f.role == Role::Button && f.button != Drift) view.held[f.button] = true;
+        if (f.role == Role::Skip) view.skip = std::max(view.skip, std::min(1.f, float(now - f.down) / kHoldMs));
+    }
+    if (view.skip == 0) skip_sent = false;
+    if (view.skip == 1 && !skip_sent) {
+        skip_sent = true;
+        skip_until = now + 120;
+    }
+}
+
+bool Key(const SDL_KeyboardEvent& e, uint64_t now) {
+    if (!e.down) return false;
+    const auto code = e.scancode;
+    if (code == SDL_SCANCODE_AC_BACK || code == SDL_SCANCODE_ESCAPE) {
+        if (e.repeat) return true;
+        if (view.editing) Close(false);
+        else if (current == TouchMode::Driving) pulse[Pause] = now + 100;
+        else if (current == TouchMode::Menu) pulse[Back] = now + 100;
+        return true;
+    }
+    if (code == SDL_SCANCODE_F10 && !e.repeat) {
+        if (view.editing) Close(false);
+        else Open();
+        return true;
+    }
+    if (!view.editing || !fingers.empty()) return false;
+    if (code == SDL_SCANCODE_TAB) {
+        const int dir = (e.mod & SDL_KMOD_SHIFT) ? -1 : 1;
+        view.focus = Tool((int(view.focus) + dir + ToolCount) % ToolCount);
+    } else if (code == SDL_SCANCODE_RETURN || code == SDL_SCANCODE_SPACE) {
+        if (!e.repeat && view.focus != ToolCount) Activate(view.focus);
+    } else if (code == SDL_SCANCODE_LEFT || code == SDL_SCANCODE_RIGHT) {
+        const int dir = code == SDL_SCANCODE_LEFT ? -1 : 1;
+        if (view.focus == Opacity) view.layout.opacity = std::clamp(view.layout.opacity + dir * 5, 10, 100);
+        else {
+            do {
+                view.selected = Control((int(view.selected) + dir + Count) % Count);
+            } while (!view.layout.Visible(view.selected, view.mode, true));
+        }
+    } else return false;
+    return true;
+}
+
+}  // namespace
+
+void Init() {
+    std::lock_guard guard(lock);
+    if (game::Opt().touch_controls) view.layout.Load(File());
+}
+
+void ClearAllInputs() {
+    std::lock_guard guard(lock);
+    Clear();
+}
+
+void SetSkinReady(bool available) {
+    std::lock_guard guard(lock);
+    ready = available;
+    if (!ready) Clear();
+}
+
+void EditLayout() {
+    std::lock_guard guard(lock);
+    SyncMode();
+    if (ready && !view.editing) Open();
+}
+
+bool OnEvent(const SDL_Event& e) {
+    const bool key = e.type == SDL_EVENT_KEY_DOWN;
+    if (!key && e.type != SDL_EVENT_FINGER_DOWN && e.type != SDL_EVENT_FINGER_UP &&
+        e.type != SDL_EVENT_FINGER_CANCELED && e.type != SDL_EVENT_FINGER_MOTION) return false;
+    if (!game::Opt().touch_controls || !host::Foreground()) return false;
+    std::lock_guard guard(lock);
+    if (!ready || view.screen.x < 64 || view.screen.y < 64) return false;
+    SyncMode();
+    const uint64_t now = SDL_GetTicks();
+    if (key) return Key(e.key, now);
+    const Point p{e.tfinger.x * view.screen.x, e.tfinger.y * view.screen.y};
+    auto it = std::find_if(fingers.begin(), fingers.end(), [&](const Finger& f) { return f.id == e.tfinger.fingerID; });
+    if (e.type == SDL_EVENT_FINGER_DOWN) {
+        if (it == fingers.end()) DownAt(e.tfinger.fingerID, p, now);
+    } else if (it == fingers.end()) {
+        return false;
+    } else if (e.type == SDL_EVENT_FINGER_MOTION) {
+        Move(*it, p);
+    } else {
+        const Finger f = *it;
+        fingers.erase(it);
+        Release(f, p, e.type == SDL_EVENT_FINGER_CANCELED);
+    }
+    return true;
+}
+
+void PadUsed() {
+    std::lock_guard guard(lock);
+    if (!view.editing && fingers.empty()) SetTouch(false, SDL_GetTicks());
+}
+
+bool Shown() {
+    std::lock_guard guard(lock);
+    return ready && (using_touch || view.editing);
+}
+
+void Apply(int port, input::Pad& pad) {
+    if (port != 0 || !game::Opt().touch_controls) return;
+    std::lock_guard guard(lock);
+    if (!ready) return;
+    SyncMode();
+    if (view.editing) {
+        pad = input::Pad{.connected = true};
+        return;
+    }
+    const auto now = SDL_GetTicks();
+    UpdateHeld(now);
+    if (current == TouchMode::Movie && now < skip_until) {
+        pad.buttons |= 1u << 4;
+        pad.analog[0] = 255;
+    }
+    for (int i = 0; i < Count; ++i) {
+        if (!view.held[i]) continue;
+        const int key = current == TouchMode::Title && i == Ok ? 12 : buttons[i].key;
+        if (key >= 8) pad.buttons |= uint16_t(1u << (key - 8));
+        else if (key >= 0) pad.analog[key] = 255;
+    }
+    if (view.held[Left] != view.held[Right]) pad.lx = view.held[Left] ? -32767 : 32767;
+    if (view.held[Stick]) {
+        pad.lx = int16_t(std::round(view.stick.x * 32767));
+        pad.ly = int16_t(std::round(view.stick.y * 32767));
+    }
+}
+
+void BuildOverlay(std::vector<Quad>& out, float w, float h) {
+    if (!game::Opt().touch_controls || w < 64 || h < 64) return;
+    View snapshot;
+    {
+        std::lock_guard guard(lock);
+        if (!ready) return;
+        SyncMode();
+        if (view.screen.x != w || view.screen.y != h) {
+            Clear();
+            view.screen = {w, h};
+            view.toolbar = {w / 2, h * .18f};
+        }
+        const auto now = SDL_GetTicks();
+        view.fade = Alpha(now);
+        if (view.fade == 0 || view.mode == TouchMode::Loading || view.mode == TouchMode::LockedMovie) return;
+        UpdateHeld(now);
+        snapshot = view;
+    }
+    Draw(snapshot, out);
+}
+
 bool Firing() { return false; }
 bool LookActive() { return false; }
 void AddLook(float, float) {}
-void BuildOverlay(std::vector<Quad>& out, float, float) { out.clear(); }
-bool LoadSkin(std::vector<uint8_t>&, uint32_t&, uint32_t&) { return false; }
-void SetSkinReady(bool) {}
-
-const char* LayoutName() { return "Off"; }
-void StepLayout(int) {}
-uint32_t ControlsOpacity() { return 0; }
-void StepOpacity(int) {}
-uint32_t ControlsSize() { return 0; }
-void StepSize(int) {}
-void EditLayout() {}
-void ResetLayout() {}
-void ResetHints() {}
-const char* SkinName() { return "Off"; }
-void StepSkin(int) {}
-const char* StickModeName() { return "Fixed"; }
-void StepStickMode(int) {}
 
 }  // namespace touch
+
+bool input::TouchActive() { return touch::Shown(); }
+
+std::string input::TouchName(int key) {
+    std::lock_guard guard(touch::lock);
+    for (int i = 0; i < touch::Count; ++i) {
+        if (touch::buttons[i].key == key && touch::view.layout.Visible(touch::Control(i), touch::view.mode, false))
+            return touch::buttons[i].label;
+    }
+    return {};
+}
 
 namespace host {
 

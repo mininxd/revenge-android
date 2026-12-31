@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="480" viewBox="0 0 285 120" role="img" aria-label="Back">
+  <title>Back</title>
+  <g transform="matrix(1 0 -.21 1 12.6 0)">
+    <path fill="none" stroke="white" stroke-width="4" d="M44 10H254Q263 10 263 19V88Q263 92 260 95L248 107Q245 110 241 110H31Q22 110 22 101V32Q22 28 25 25L37 13Q40 10 44 10Z"/>
+    <g fill="white" fill-rule="evenodd" transform="translate(57.5 35) scale(1.02 1.14)">
+      <path d="M0 0H25Q37 0 37 11V13Q37 19 31 21Q38 23 38 30V33Q38 44 26 44H0ZM12 9V17.5H21Q25 17.5 25 13.5V13Q25 9 21 9ZM12 26V35H22Q26 35 26 31V30Q26 26 22 26Z"/>
+      <path d="M39 44L52 0H69L82 44H70L68 36H53L51 44ZM55.5 27H65.5L60.5 9Z"/>
+      <path d="M95 0H110Q121 0 121 11V17H109V14Q109 10 105 10H99Q95 10 95 14V30Q95 34 99 34H105Q109 34 109 30V27H121V33Q121 44 110 44H95Q83 44 83 32V12Q83 0 95 0Z"/>
+      <path d="M126 0H138V17L152 0H166L148 21 167 44H152L140 29 138 31V44H126Z"/>
+    </g>
+  </g>
+</svg>

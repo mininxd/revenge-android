@@ -9,7 +9,7 @@ namespace game {
 inline constexpr const char* kLanguages[] = {"int"};
 
 struct Options {
-    bool touch_controls = false;  // Disabled for initial gamepad-focused bring-up
+    bool touch_controls = true;
     bool skip_intros = false;
     bool fps_counter = true;
     uint32_t present_mode = 0;    // 0 Auto, 1 Immediate, 2 Mailbox, 3 Continuous, 4 Relaxed, 5 FIFO, 6 Demand

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="448" height="832" viewBox="0 0 112 208" role="img" aria-label="Gas">
+  <title>Gas</title>
+  <path fill="none" stroke="white" stroke-width="4" d="M32 9H94Q103 9 103 18V176Q103 180 100 183L87 196Q84 199 80 199H18Q9 199 9 190V32Q9 28 12 25L25 12Q28 9 32 9Z"/>
+  <g fill="white">
+    <path d="M26 56L56 29 86 56V70L56 45 26 70ZM26 81L56 56 86 81V94L56 71 26 94Z"/>
+    <path d="M31 112H86L81 122H26ZM31 131H86L81 141H26ZM31 150H86L81 160H26ZM31 169H86L81 179H26Z"/>
+  </g>
+</svg>
