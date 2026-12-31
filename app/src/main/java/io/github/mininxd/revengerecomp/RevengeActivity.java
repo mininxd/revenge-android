@@ -743,6 +743,7 @@ public class RevengeActivity extends SDLActivity {
             Spinner anisoSpinner = addSpinnerRow(root, "Anisotropic Filtering", anisoLabels, indexOfExact(anisoVals, cur[3], 0));
 
             final int savedPresentMode = cur[4];
+            final boolean savedTouchControls = cur[6] != 0;
 
             CheckBox vsyncBox = new CheckBox(this);
             vsyncBox.setText("VSync");
@@ -753,11 +754,6 @@ public class RevengeActivity extends SDLActivity {
             fpsCounterBox.setText("FPS Counter");
             fpsCounterBox.setChecked(cur[5] != 0);
             root.addView(fpsCounterBox);
-
-            CheckBox touchBox = new CheckBox(this);
-            touchBox.setText("Touch Controls");
-            touchBox.setChecked(cur[6] != 0);
-            root.addView(touchBox);
 
             ScrollView scroll = new ScrollView(this);
             scroll.addView(root);
@@ -774,13 +770,12 @@ public class RevengeActivity extends SDLActivity {
                                     anisoVals[anisoSpinner.getSelectedItemPosition()],
                                     savedPresentMode,
                                     fpsCounterBox.isChecked(),
-                                    touchBox.isChecked());
+                                    savedTouchControls);
                             Toast.makeText(this, "Graphics settings saved", Toast.LENGTH_SHORT).show();
                         } catch (Throwable t) {
                             Log.w(TAG, "nativeApplyGraphicsSettings failed", t);
                         }
                     })
-                    .setNeutralButton("Vulkan Driver", (di, w) -> pickCustomDriverZip())
                     .setNegativeButton("Cancel", null)
                     .setOnDismissListener(di -> {
                         try {
@@ -793,8 +788,6 @@ public class RevengeActivity extends SDLActivity {
                     .create();
             dialog = dlg;
             dlg.show();
-            Button driverBtn = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
-            if (driverBtn != null) driverBtn.setAllCaps(false);
         });
     }
 

@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <strings.h>
 #include <string>
 #include <thread>
 
@@ -101,14 +102,13 @@ bool HudShown() {
 }  // namespace game
 
 // Apt GetLocalisedString passes the key in EDI and a 64-byte UTF-8 output buffer on the stack.
+// Match FEONLINE regardless of transient pending/screen ID so MainMenu always renders GRAPHICS SETTINGS.
 X86_EXTERN_FUNC(__imp__sub_00097200);
 X86_FUNC(sub_00097200) {
-    const uint32_t pending = X86_MEM32(0x00483D20);
-    const uint32_t screen = pending < 0x55 ? pending : X86_MEM32(0x00483D24);
-    if (screen == 0x04 && ctx.edi) {
+    if (ctx.edi) {
         const char* key = X86_PTR(const char, ctx.edi);
-        if (std::strcmp(key[0] == '$' ? key + 1 : key, "FEONLINE") == 0) {
-            constexpr char label[] = "GRAPHICS";
+        if (strcasecmp(key[0] == '$' ? key + 1 : key, "FEONLINE") == 0) {
+            constexpr char label[] = "GRAPHICS SETTINGS";
             std::memcpy(base + X86_MEM32(ctx.esp + 4), label, sizeof(label));
             ctx.esp += 8;  // ret 4
             return;

@@ -670,12 +670,22 @@ void PatchTouchUiFile(const std::string& xbox, uint64_t file_pos, void* buf, siz
             'T',0,'a',0,'p',0,' ',0,'s',0,'c',0,'r',0,'e',0,'e',0,'n',0,' ',0,
             't',0,'o',0,' ',0,'c',0,'o',0,'n',0,'t',0,'i',0,'n',0,'u',0,'e',0,0,0
         };
+        // Rename FEONLINE (0x62EE90E3) fallback in MainUS.bin from "XBOX LIVE®" to "GRAPHICS".
+        static constexpr uint8_t kFeOnExp[] = {
+            0xE3, 0x90, 0xEE, 0x62,
+            'X',0,'B',0,'O',0,'X',0,' ',0,'L',0,'I',0,'V',0,'E',0,0xAE,0
+        };
+        static constexpr uint8_t kFeOnRep[] = {
+            0xE3, 0x90, 0xEE, 0x62,
+            'G',0,'R',0,'A',0,'P',0,'H',0,'I',0,'C',0,'S',0,0,0,0,0
+        };
         static constexpr UiPatch kMainUsPatches[] = {
-            {0x27DA0, kCamExp, kCamRep, sizeof(kCamExp)},
-            {0x128D8, kSiExp,  kSiRep,  sizeof(kSiExp)},
-            {0x2FECC, kSiBExp, kSiBRep, sizeof(kSiBExp)},
-            {0x2AD14, kPs1Exp, kPs1Rep, sizeof(kPs1Exp)},
-            {0x30E3C, kPs2Exp, kPs2Rep, sizeof(kPs2Exp)},
+            {0x27DA0, kCamExp,  kCamRep,  sizeof(kCamExp)},
+            {0x128D8, kSiExp,   kSiRep,   sizeof(kSiExp)},
+            {0x2FECC, kSiBExp,  kSiBRep,  sizeof(kSiBExp)},
+            {0x2AD14, kPs1Exp,  kPs1Rep,  sizeof(kPs1Exp)},
+            {0x30E3C, kPs2Exp,  kPs2Rep,  sizeof(kPs2Exp)},
+            {0x30ED4, kFeOnExp, kFeOnRep, sizeof(kFeOnExp)},
         };
         ApplyUiPatches(xbox, file_pos, dst, n, kMainUsPatches, std::size(kMainUsPatches));
     } else if (HasFileSuffixI(xbox, "FEMAIN.BIN")) {
