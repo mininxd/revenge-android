@@ -197,6 +197,7 @@ static void CheckGraphics() {
     namespace gfx = app::graphics;
     auto& settings = app::Get();
     auto& options = game::Opt();
+    options.touch_controls = false;
     settings.render_percent = 50;
     settings.fps_cap = 60;
     settings.vsync = false;
@@ -254,7 +255,10 @@ static void CheckGraphics() {
     stage();
     assert(gfx::ShortcutVisible() && !app::MenuOpen());
     options.touch_controls = true;
-    auto tap_stage = [](float x, float y) { Tap({x * screen.x / 640, y * screen.y / 480}); };
+    auto tap_stage = [](float x, float y) {
+        const float width = std::min(screen.x, screen.y * 16 / 9);
+        Tap({(screen.x - width) / 2 + x * width / 640, y * screen.y / 480});
+    };
     tap_stage(320, 426);
     stage();
     assert(app::MenuOpen() && Frame().empty());
@@ -520,7 +524,12 @@ int main(int argc, char** argv) {
     ClearAllInputs();
     game::Opt().touch_controls = false;
     assert(Frame().empty());
-    CheckGraphics();
+    for (Point size : {Point{1920, 1080}, {2400, 1080}, {2640, 1080}}) {
+        screen = size;
+        saves = 0;
+        Frame();
+        CheckGraphics();
+    }
     std::puts("PASS: touch atlas, screen selection, menus, graphics settings, XMV, driving, controller handoff and layout editor");
     return 0;
 }

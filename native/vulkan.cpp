@@ -43,6 +43,7 @@
 #include "game/city_detail.h"
 #include "game/object_logger.h"
 #include "game/touch_context.h"
+#include "game/ui_aspect.h"
 #include "gpu/backend.h"
 #include "gpu/shaders.h"
 #include "gpu/texture.h"
@@ -1664,6 +1665,7 @@ constexpr uint64_t kDeclarationSalt = 0x10000;
 constexpr uint64_t kPretransformedSalt = 0x5A5A;
 constexpr uint64_t kPointsSalt = 0x9017;
 constexpr uint64_t kPixelKeySalt = 0x9E3779B97F4A7C15ull;
+constexpr uint64_t kUiAspectSalt = 0x5549415350454354ull;
 
 uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     uint64_t seed = sh.prog ? s.vs->hash ^ a.regs : Hash(&s.vs_handle, 4, a.regs | kDeclarationSalt);
@@ -1671,12 +1673,12 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
     if (!sh.prog && a.pretransformed) vkey ^= kPretransformedSalt;
     if (!sh.prog) vkey = Hash(&sh.fk, sizeof(sh.fk), vkey);
     if (a.topology == Topology::Points) vkey ^= kPointsSalt;
-    return vkey;
+    return vkey ^ kUiAspectSalt;
 }
 
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
-    if (sh.prog) return VertexProgram(*s.vs, a.regs, a.decode);
-    return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
+    return game::aspect_fix::UiVertexHlsl(sh.prog ? VertexProgram(*s.vs, a.regs, a.decode)
+                                               : FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk));
 }
 
 void KeyBlend(const State& s, PsoKey& k) {
@@ -1837,10 +1839,12 @@ struct VsMeta {
     uint16_t max_vsc_regs = 192;
     int16_t mvp_cbase = -1;  // >= 0 when 4x4 DP4 MVP on v0 + rcp(w) + optional c[58] + c[59] detected
     bool uses_c58 = false;
+    bool screen_space = false;
 };
 
 VsMeta AnalyzeVertexProgram(const std::vector<uint32_t>& prog) {
     VsMeta m{};
+    m.screen_space = game::aspect_fix::IsUiProgram(prog);
     if (prog.size() < 4u) {
         m.max_vsc_regs = 1;
         return m;
@@ -2040,6 +2044,40 @@ inline void ReadDrawPos(const Assembled& a, uint32_t vtx, float out[3]) {
     const VertexElement& e = a.elements[0];
     const VertexBuffer& vb = a.buffers[e.buffer];
     std::memcpy(out, vb.src + size_t(vtx) * vb.stride + e.offset, sizeof(float) * 3u);
+}
+
+// Keep untextured full-screen fades and masks covering the widened world.
+// Textured full-screen artwork and movies still need their original proportions.
+bool FullscreenUiSolid(const State& s, const Assembled& a, bool screen_program, const float* matrix, GuestExtent size) {
+    if (a.vertex_count < 3 || a.vertex_count > 6 || !(a.regs & 1u)) return false;
+    const auto& element = a.elements[0];
+    if (element.format != DXGI_FORMAT_R32G32_FLOAT && element.format != DXGI_FORMAT_R32G32B32_FLOAT &&
+        element.format != DXGI_FORMAT_R32G32B32A32_FLOAT) return false;
+    if (element.buffer >= a.buffer_count) return false;
+    const auto& buffer = a.buffers[element.buffer];
+    const size_t bytes = element.format == DXGI_FORMAT_R32G32_FLOAT ? 8 : 12;
+    if (!buffer.src || !buffer.stride ||
+        uint64_t(a.vertex_count - 1) * buffer.stride + element.offset + bytes > buffer.bytes) return false;
+    for (const auto texture : s.textures) if (texture) return false;
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    for (uint32_t i = 0; i < a.vertex_count; ++i) {
+        float p[3]{};
+        std::memcpy(p, buffer.src + size_t(i) * buffer.stride + element.offset, bytes);
+        float x = p[0], y = p[1];
+        if (screen_program) {
+            x += s.vsc[191][0];
+            y += s.vsc[191][1];
+        } else if (!a.pretransformed) {
+            const float w = p[0] * matrix[3] + p[1] * matrix[7] + p[2] * matrix[11] + matrix[15];
+            x = ((p[0] * matrix[0] + p[1] * matrix[4] + p[2] * matrix[8] + matrix[12]) / w + 1) * size.w / 2;
+            y = (1 - (p[0] * matrix[1] + p[1] * matrix[5] + p[2] * matrix[9] + matrix[13]) / w) * size.h / 2;
+        }
+        if (!std::isfinite(x) || !std::isfinite(y)) return false;
+        x0 = std::min(x0, x); y0 = std::min(y0, y);
+        x1 = std::max(x1, x); y1 = std::max(y1, y);
+    }
+    const auto& v = s.viewport;
+    return x0 <= v.x + 1.f && y0 <= v.y + 1.f && x1 >= v.x + v.w - 1.f && y1 >= v.y + v.h - 1.f;
 }
 
 inline uint32_t DrawTriCount(const Assembled& a) {
@@ -6738,7 +6776,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             ++frame_culled_;
             return;
         }
-        if (!counting && a.pretransformed && !s.rs[kRsVertexBlend] && a.topology != Topology::Points &&
+        if (!counting && game::aspect::UiScaleX(game::Aspect()) == 1.f &&
+            a.pretransformed && !s.rs[kRsVertexBlend] && a.topology != Topology::Points &&
             HasValidPosStream(a) && a.vertex_count <= 256u && sx > 0.0f && sy > 0.0f) {
             const uint8_t fmt = a.elements[0].format;
             if (fmt == DXGI_FORMAT_R32G32B32_FLOAT || fmt == DXGI_FORMAT_R32G32B32A32_FLOAT) {
@@ -6878,6 +6917,15 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         if (menu && (a.pretransformed || ortho)) BeginNativeUi(*rt);
     }
     if (rt && rt == native_ui_owner_) draw_ds_ = nullptr;
+    float ui_scale = 1.f;
+    const bool ui_ortho = sh.fixed_transform && fixed_full[3] == 0 && fixed_full[7] == 0 &&
+                          fixed_full[11] == 0 && fixed_full[15] != 0;
+    if (!counting && rt && size.w == guest_w_ && size.h == guest_h_ &&
+        (vs_meta.screen_space || a.pretransformed || (depth_free && ui_ortho)) &&
+        !stages.rt[0] && !stages.rt[1] && !stages.rt[2] && !stages.rt[3] &&
+        !FullscreenUiSolid(s, a, vs_meta.screen_space, fixed_full, size)) {
+        ui_scale = game::aspect::UiScaleX(game::Aspect());
+    }
     PixelKey pk = MakePixelKey(s, stages.info);
     // Fixed-function stages without a bound texture pass current colour (XboxXBERecomp c9cda4a).
     if (!pk.programmable) {
@@ -7167,6 +7215,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
     FillTextureConstants(s, stages, c);
+    c.ext[0] = ui_scale - 1.f;
+    const float ui_center = (2.f * s.viewport.x + s.viewport.w) / size.w - 1.f;
+    c.ext[1] = ui_center * (1.f - ui_scale);
     if (sh.fixed_transform) {
         if (bake_map) {
             static const float kMapIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -7253,6 +7304,11 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     float W = float(bt.w), H = float(bt.h);
     if (W != float(pre_w) || H != float(pre_h)) {
         ScaledScissorBounds(s, W / size.w, H / size.h, int32_t(W), int32_t(H), sc_x0, sc_y0, sc_x1, sc_y1);
+    }
+    if (ui_scale != 1.f && s.scissor_count) {
+        const float center = (s.viewport.x + s.viewport.w * .5f) * W / size.w;
+        sc_x0 = std::clamp(int32_t(std::floor(game::aspect::MapX(float(sc_x0), center, ui_scale))), 0, int32_t(W));
+        sc_x1 = std::clamp(int32_t(std::ceil(game::aspect::MapX(float(sc_x1), center, ui_scale))), 0, int32_t(W));
     }
     float bf[4];
     Color(SimpleState(s, kMBlendColor), bf);
@@ -8237,11 +8293,9 @@ void VulkanBackend::PrepareUi(float w, float h) {
             icons.swap(tel.nav_icons);
         }
         if (!icons.empty() && w > 1.0f && h > 1.0f) {
-            const float aspect = game::Aspect();
-            const float vw = std::min(w, h * aspect);
-            const float vh = vw / aspect;
-            const float vp_x = (w - vw) * 0.5f;
-            const float vp_y = (h - vh) * 0.5f;
+            const auto frame = game::aspect::UiFrame(w, h, game::Aspect());
+            const float vw = frame.w, vh = frame.h;
+            const float vp_x = frame.x, vp_y = frame.y;
             const float inv_w = 2.0f / w;
             const float inv_h = 2.0f / h;
             std::vector<OverlayTexVert> verts;

@@ -35,6 +35,9 @@ jobs:
       - name: Test first-launch downloads
         run: bash tests/run_game_downloads.sh
 
+      - name: Test display aspect ratios
+        run: sh tests/run_aspect_ratio.sh
+
       - name: Install Android SDK Packages
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true

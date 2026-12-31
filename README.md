@@ -47,6 +47,12 @@ The recompiled XDK calculates surface, mip level and cube face addresses. The re
 
 ## Game Installation
 
+### Display proportions
+
+The 3D camera follows the Android window's aspect ratio, including 20:9, 21:9, and wider displays. Menus, HUD artwork, and videos retain their original 16:9 proportions in a centered area. Touch controls stay positioned across the display; the Graphics Settings touch targets follow the centered game UI.
+
+### Installing game files
+
 Revenge uses the same storage and import flow as **MC3D Remix**:
 
 1. Install the APK (`Revenge.apk`, package `io.github.mininxd.revengerecomp`).

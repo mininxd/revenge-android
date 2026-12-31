@@ -1,21 +1,14 @@
 #pragma once
-#include <algorithm>
-#include <atomic>
-
 #include "app/app.h"
+#include "common/aspect_math.h"
 
 namespace game {
 
-// Allow modern ultrawide aspect ratios up to 21:9 (paired with aspect_fix.h camera hack)
+// Output() already reads the cached SDL window size. Avoid separately publishing
+// a size key and ratio: readers could otherwise observe the new key with the old ratio.
 inline float Aspect() {
-    static std::atomic<uint64_t> key{~0ull};
-    static std::atomic<float> aspect{16.0f / 9.0f};
-    app::Mode m = app::Output();
-    uint64_t k = uint64_t(m.width) << 32 | m.height;
-    if (key.exchange(k) != k) {
-        aspect = std::clamp(float(m.width) / std::max(m.height, 1u), 4.0f / 3.0f, 21.0f / 9.0f);
-    }
-    return aspect;
+    const app::Mode m = app::Output();
+    return aspect::ForSize(m.width, m.height);
 }
 // the share of the frame's width a 4:3 picture takes
 inline float Narrow() { return 4.0f / 3.0f / Aspect(); }

@@ -27,7 +27,7 @@ inline void WriteGuestF32(uint32_t va, float v) {
 
 inline void OnSwap() {
     static std::atomic<float> s_last_patched{0.0f};
-    const float host_a = std::clamp(game::Aspect(), 16.0f / 9.0f, 21.0f / 9.0f);
+    const float host_a = game::Aspect();
     if (std::abs(host_a - s_last_patched.load(std::memory_order_relaxed)) < 0.002f) return;
     if (!safe_mem::CanAccess(kAddrWideAspect, 4u)) return;
     WriteGuestF32(kAddrWideAspect, host_a);

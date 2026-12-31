@@ -549,13 +549,13 @@ bool GraphicsEvent(const SDL_Event& e) {
         return true;
     }
 
-    // Invert DrawFrame's letterbox before testing the native 640 x 480 stage.
+    // Invert both the presentation fit and the guest UI's 16:9 safe area.
     const auto size = app::Output();
     if (!size.width || !size.height) return open;
     const float aspect = game::Aspect();
-    const float w = std::min(float(size.width), size.height * aspect), h = w / aspect;
-    const float x = 320 + (e.tfinger.x - .5f) * size.width * 640 / w;
-    const float y = 240 + (e.tfinger.y - .5f) * size.height * 480 / h;
+    const auto frame = game::aspect::UiFrame(float(size.width), float(size.height), aspect);
+    const float x = (e.tfinger.x * size.width - frame.x) * 640 / frame.w;
+    const float y = (e.tfinger.y * size.height - frame.y) * 480 / frame.h;
     const auto hit = app::graphics::Hit(x, y, open);
     if (e.type == SDL_EVENT_FINGER_DOWN && hit.action != Action::None && graphics_press.action == Action::None) {
         graphics_finger = e.tfinger.fingerID;
