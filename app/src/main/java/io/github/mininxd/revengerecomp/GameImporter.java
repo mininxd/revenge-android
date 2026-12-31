@@ -61,7 +61,7 @@ final class GameImporter {
         return lower.endsWith(".iso") || lower.endsWith(".xiso");
     }
 
-    boolean pick() {
+    boolean pick(Runnable onFailure) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
@@ -69,7 +69,7 @@ final class GameImporter {
             activity.startActivityForResult(i, REQUEST);
             return true;
         } catch (ActivityNotFoundException e) {
-            message("Import game", "This phone has no file picker to choose the disc image with.", null);
+            message("Import game", "This phone has no file picker to choose the disc image with.", onFailure);
             return false;
         }
     }

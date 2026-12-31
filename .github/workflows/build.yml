@@ -32,10 +32,26 @@ jobs:
           java-version: 17
           cache: gradle
 
+      - name: Test first-launch downloads
+        run: bash tests/run_game_downloads.sh
+
       - name: Install Android SDK Packages
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION"
+
+      - name: Install S3 client
+        if: github.event_name != 'pull_request'
+        run: python3 -m pip install --quiet --target "$RUNNER_TEMP/s3" botocore==1.45.11
+
+      - name: Prepare read-only game downloads
+        if: github.event_name != 'pull_request'
+        env:
+          S3_ENDPOINT: ${{ secrets.ENDPOINT }}
+          S3_REGION: ${{ secrets.REGION || 'auto' }}
+          S3_ACCESS_KEY: ${{ secrets.ACCESS_KEY }}
+          S3_SECRET_ACCESS_KEY: ${{ secrets.PRIVATE_ACCESS_KEY }}
+        run: PYTHONPATH="$RUNNER_TEMP/s3" python3 tools/game_downloads.py
 
       - name: Build Release APK
         run: |

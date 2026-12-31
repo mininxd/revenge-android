@@ -30,22 +30,28 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.libsdl.app.SDLActivity;
 
 // SDL3 activity running libmain.so for Burnout Revenge (USA).
 // Game files (ISO or extracted files with default.xbe) live in /sdcard/revenge/
-// (/storage/emulated/0/revenge/) or <SD card>/revenge/, using the same installation
-// flow as MC3D Remix: All Files Access permission + optional ISO/XISO picker.
+// (/storage/emulated/0/revenge/) or <SD card>/revenge/.
 public class RevengeActivity extends SDLActivity {
     static final String SHARED = "revenge";
     private static final String TAG = "RevengeActivity";
@@ -53,7 +59,9 @@ public class RevengeActivity extends SDLActivity {
     private AlertDialog dialog;
     private boolean notNow;
     private boolean resumed;
-    private boolean importing;
+    private volatile boolean importing;
+    private S3GameDownloader download;
+    private String setupError;
     private boolean checking;
     private UpdateChecker.Release update;
     private final GameImporter importer = new GameImporter(this);
@@ -181,6 +189,10 @@ public class RevengeActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        if (download != null) {
+            download.cancel();
+            download = null;
+        }
         dismissDialog();
         if (inputManager != null && inputDeviceListener != null) {
             inputManager.unregisterInputDeviceListener(inputDeviceListener);
@@ -450,16 +462,18 @@ public class RevengeActivity extends SDLActivity {
         for (String card : cardFolderPaths()) {
             roots.add(new File(card));
         }
-        for (File dir : roots) {
-            if (!dir.isDirectory()) continue;
-            if (new File(dir, "default.xbe").isFile()) return true;
-            if (new File(dir, "assets/default.xbe").isFile()) return true;
-            File[] files = dir.listFiles();
-            if (files != null) {
-                for (File f : files) {
-                    if (f.isFile() && GameImporter.isDiscImageName(f.getName())) return true;
-                }
-            }
+        for (File root : roots) {
+            if (containsGame(root) || containsGame(new File(root, "assets"))) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsGame(File dir) {
+        if (new File(dir, "default.xbe").isFile()) return true;
+        File[] files = dir.listFiles();
+        if (files == null) return false;
+        for (File file : files) {
+            if (GameImporter.isDiscImageName(file.getName()) && file.isFile()) return true;
         }
         return false;
     }
@@ -510,24 +524,98 @@ public class RevengeActivity extends SDLActivity {
                 .show();
     }
 
+    private BufferedReader openDownloadList() throws IOException {
+        return new BufferedReader(new InputStreamReader(getAssets().open(S3GameDownloader.ASSET), StandardCharsets.UTF_8));
+    }
+
     private void showImportDialog() {
         dismissDialog();
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("Set up Burnout Revenge")
+                .setOnCancelListener(d -> finishAffinity())
+                .setNeutralButton("Import .iso", (d, w) -> {
+                    dismissDialog();
+                    importing = importer.pick(this::checkGameAccessAndFiles);
+                });
+        String message;
+        try (BufferedReader manifest = openDownloadList()) {
+            S3GameDownloader.Info info = new S3GameDownloader.Info(manifest);
+            if (info.expired()) {
+                message = "This build’s download links have expired. Install a fresh build or import your Xbox ISO.";
+            } else {
+                message = String.format(Locale.US, "Import your Xbox disc image (.iso or .xiso) or download %.2f GB of game data."
+                                + "\n\nGame folder: /sdcard/%s/",
+                        info.bytes / 1e9, SHARED);
+                builder.setPositiveButton("Download Data", (d, w) -> startDownload());
+            }
+        } catch (FileNotFoundException e) {
+            message = "Import your Burnout Revenge (USA) Xbox disc image (.iso or .xiso) or copy your game files to:"
+                    + "\n\n/sdcard/" + SHARED + "/";
+        } catch (IOException e) {
+            message = "Cannot read the download list. Install a fresh build or import your Xbox ISO.";
+        }
+        if (setupError != null) {
+            message = setupError + "\n\n" + message;
+            setupError = null;
+        }
+        dialog = builder.setMessage(message).show();
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setAllCaps(false);
+        Button downloadButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (downloadButton != null) downloadButton.setAllCaps(false);
+    }
+
+    private void startDownload() {
+        dismissDialog();
+        importing = true;
+        S3GameDownloader task = new S3GameDownloader();
+        download = task;
+        File target = ensureGameDir();
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        bar.setIndeterminate(true);
+        int padding = Math.round(20 * getResources().getDisplayMetrics().density);
+        bar.setPadding(padding, 0, padding, padding / 2);
         dialog = new AlertDialog.Builder(this)
-                .setTitle("Game Files Not Found")
-                .setMessage("No Burnout Revenge disc image (.iso / .xiso) or default.xbe was found in:\n\n"
-                        + "/sdcard/" + SHARED + "/\n\n"
-                        + "Import your legally owned Burnout Revenge (USA) ISO now, or copy your files manually.")
-                .setCancelable(false)
-                .setPositiveButton("Import ISO", (d, w) -> {
-                    dismissDialog();
-                    importing = importer.pick();
-                })
-                .setNegativeButton("Exit", (d, w) -> {
-                    dismissDialog();
-                    finishAffinity();
-                    System.exit(0);
-                })
+                .setTitle("Downloading Burnout Revenge")
+                .setMessage("Checking game files…")
+                .setView(bar)
+                .setNegativeButton("Cancel", (d, w) -> task.cancel())
+                .setOnCancelListener(d -> task.cancel())
                 .show();
+        dialog.setCanceledOnTouchOutside(false);
+
+        new Thread(() -> {
+            String error = null;
+            try (BufferedReader manifest = openDownloadList()) {
+                long[] lastUpdate = {0};
+                task.install(manifest, target, (file, count, done, total) -> {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (now - lastUpdate[0] < 150 && done != total) return;
+                    lastUpdate[0] = now;
+                    runOnUiThread(() -> {
+                        if (download != task || task.isCancelled()) return;
+                        bar.setIndeterminate(false);
+                        bar.setProgress((int) (1000L * done / total));
+                        dialog.setMessage(String.format(Locale.US, "File %d of %d · %d%%\n%.1f MB of %.1f MB",
+                                file, count, 100L * done / total, done / 1e6, total / 1e6));
+                    });
+                });
+            } catch (S3GameDownloader.Problem e) {
+                error = e.getMessage();
+            } catch (IOException | SecurityException e) {
+                error = "Download interrupted. Check your connection and free space, then try again. Completed files are saved.";
+            }
+            String result = error;
+            runOnUiThread(() -> {
+                if (download != task) return;
+                download = null;
+                dismissDialog();
+                importing = false;
+                if (!task.isCancelled()) setupError = result;
+                if (resumed && !isFinishing()) checkGameAccessAndFiles();
+            });
+        }, "GameDownload").start();
     }
 
     private void showUpdate() {

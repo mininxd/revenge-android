@@ -56,7 +56,7 @@ Revenge uses the same storage and import flow as **MC3D Remix**:
    /storage/emulated/0/revenge/
    ```
    *(or `/sdcard/revenge/`, or `<SD card>/revenge/`)*
-4. Alternatively, tap **Import ISO** in the in-app prompt to extract a `.iso` / `.xiso` directly into `/sdcard/revenge/`.
+4. If Revenge finds no game files, choose **Import .iso** to extract your `.iso` or `.xiso`, or **Download Data** to restore your files from a configured S3 backup. Both use `/sdcard/revenge/`. If you cancel a download, choose **Download Data** again to reuse files that pass verification. The download leaves `hdd/` and `shadercache/` alone.
 5. Connect your gamepad and play.
 
 Runtime and crash logs are written to `/sdcard/revenge/app_logs.txt` and `/sdcard/revenge/crash_log.txt`.
@@ -70,6 +70,12 @@ APKs are built via **GitHub Actions** ([.github/workflows/build.yml](.github/wor
 - Outputs artifact: **`Revenge`** (`Revenge.apk`)
 - Uses Java 17, Android SDK Platform 35, NDK `28.2.13676358`, and CMake `3.31.6`.
 - Fetches SDL3 (`release-3.4.16`) and native dependencies automatically during CI build — no game files are required to compile the APK.
+
+### First-launch downloads
+
+For builds with downloads, set GitHub Actions secrets `ENDPOINT`, `ACCESS_KEY`, and `PRIVATE_ACCESS_KEY` for a read-only S3 account. `REGION` defaults to `auto`. The account needs permission to list `game-files` under `revenge/` and read the game objects there. The build never reads a local `.env` file.
+
+On push and manual builds, `tools/game_downloads.py` checks the paths, sizes, and ETags against the verified USA installation before signing any links. The APK contains individual GET links, so anyone with that APK can download those files for **seven days from build time**. Only share a configured build with authorized users. Rebuild to issue fresh links. Installed games and ISO imports work offline after the links expire. Pull requests and builds without S3 settings support local installation only.
 
 ---
 

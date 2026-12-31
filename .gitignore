@@ -3,6 +3,7 @@
 build/
 app/build/
 local.properties
+.env
 third_party/
 *.apk
 out/
