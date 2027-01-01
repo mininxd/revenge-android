@@ -24,6 +24,6 @@ fi
 "${CXX:-c++}" -std=c++20 -O1 -pthread -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -fno-strict-aliasing -include native/compat/crt.h -Inative/compat -I"$sdk/harness/compat" \
     -Inative -Isrc -I"$sdk/runtime" -Igenerated/game tests/d3d_target_scissors.cpp \
-    src/d3d/d3d8.cpp src/d3d/render_thread.cpp src/d3d/texture.cpp src/game/rt_tracker.cpp \
+    src/d3d/d3d8.cpp src/d3d/render_thread.cpp src/d3d/texture.cpp src/game/rt_tracker.cpp src/game/frame_timing.cpp \
     "$sdk/runtime/kernel/memory.cpp" "$sdk/runtime/gpu/vertex.cpp" -o "$out/test"
 "$out/test"

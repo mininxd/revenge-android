@@ -498,7 +498,8 @@ void UpdateDisplayLogs(const DisplayLogsFrame& frame) {
         g_smoothed_gpu_pct = gpu;
     } else {
         // Balanced fallback estimator (NFSU2 DiagnosticOverlay style + Vulkan GPU wait ratio)
-        const float target_fps = float(app::Get().fps_cap >= 30u ? app::Get().fps_cap : 60u);
+        const uint32_t cap = game::g_present_fps_cap.load(std::memory_order_relaxed);
+        const float target_fps = cap ? float(cap) : std::max(RefreshRate(), 30.0f);
         const float target_ms = 1000.0f / target_fps;
         float est = 0.0f;
         if (frame.gpu_wait_ms > 0.5f && frame.frame_ms > 1.0f) {

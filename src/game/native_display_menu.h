@@ -5,7 +5,7 @@
 
 namespace game::display {
 using namespace apt;
-inline constexpr int kOpen = 0x7100, kSave = 0x7101, kCancel = 0x7102, kReady = 0x7103;
+inline constexpr int kOpen = 0x7100, kBack = 0x7102, kReady = 0x7103;
 inline constexpr int kRow = 0x7120;
 inline Expr Root() { return V("_root"); }
 inline Expr State() { return V("_root.revengeDisplay"); }
@@ -21,7 +21,7 @@ inline void Sound(Script& s, const char* sound) {
 }
 inline Expr Callback(int code) {
     return Function([=](Script& s) {
-        if (code < kRow || (code - kRow) % 3 != 0) Sound(s, code == kCancel ? "Back" : "Select");
+        if (code < kRow || (code - kRow) % 3 != 0) Sound(s, code == kBack ? "Back" : "Select");
         Signal(s, code);
     });
 }
@@ -53,8 +53,8 @@ inline Script MainSubtitle() {
     const auto button = V("_root.gMainScreen.btnOnline");
     s.If(Member(button, "m_isLoaded"), [&](Script& a) {
         a.If(Not(Member(button, "revengeSubtitle")), [&](Script& b) {
-            b.Set(button, "m_subLabel", S("Adjust Display Settings"));
-            b.Set(Member(Member(button, "text_mc"), "subLabel_txt"), "text", S("Adjust Display Settings"));
+            b.Set(button, "m_subLabel", S("[Adjust Display Settings]"));
+            b.Set(Member(Member(button, "text_mc"), "subLabel_txt"), "text", S("[Adjust Display Settings]"));
             b.Set(button, "revengeSubtitle", B(true));
         });
     });
@@ -65,7 +65,7 @@ inline Script PauseEntry() {
     Script s;
     const auto button = V("_root.gMainScreen.revengeDisplayButton");
     s.If(Not(button), [&](Script& a) {
-        Init(a, Stage(), false, "DISPLAY SETTINGS", 332);
+        Init(a, Stage(), false, "Display Settings", 332);
         a.Exec(Call(Stage(), "attachMovie", {S("MenuButton"), S("revengeDisplayButton"), I(1500),
                                            V("_root.gMainScreen.revengeInit")}));
     });
@@ -108,10 +108,8 @@ inline Script Open(bool main) {
     Script s;
     s.Set(Root(), "revengeDisplay", New("Object"));
     s.Set(State(), "ready", B(false));
-    for (int i = 0; i < app::graphics::Count + 2; ++i) {
-        const std::string label = i < app::graphics::Count ? app::graphics::kLabels[i] :
-                                  i == app::graphics::Count ? "SAVE CHANGES" : "CANCEL";
-        Init(s, State(), main, label, 136 + i * 43);
+    for (int i = 0; i < app::graphics::Count; ++i) {
+        Init(s, State(), main, app::graphics::kLabels[i], 136 + i * 43);
         s.Exec(Call(Stage(), "attachMovie", {S(main ? "b4MainMenuButton" : "MenuButton"),
                    S("revengeDisplay" + std::to_string(i)), I(1600 + i), Member(State(), "revengeInit")}));
     }
@@ -121,7 +119,7 @@ inline Script Open(bool main) {
 inline Script Activate() {
     Script s;
     Expr loaded = B(true);
-    for (int i = 0; i < app::graphics::Count + 2; ++i)
+    for (int i = 0; i < app::graphics::Count; ++i)
         loaded = Binary(loaded, Member(Button(i), "m_isLoaded"), 0x10);
     s.If(loaded, [&](Script& a) {
         a.If(Not(Member(State(), "ready")), [&](Script& b) {
@@ -143,32 +141,29 @@ inline Script Activate() {
             b.Set(Focus(), "m_arrItems", New("Array"));
             b.Set(Focus(), "m_nInputs", I(0));
             b.Set(Focus(), "m_selectedItemIdx", I(0));
-            for (int i = 0; i < app::graphics::Count + 2; ++i) {
+            for (int i = 0; i < app::graphics::Count; ++i) {
                 const auto button = Button(i);
                 b.Exec(Call(Focus(), "addItemAtIndex", {button, I(i)}));
                 b.Exec(Call(button, "show"));
-                const int code = i < app::graphics::Count ? kRow + i * 3 + 2 :
-                                 i == app::graphics::Count ? kSave : kCancel;
+                const int code = kRow + i * 3 + 2;
                 Bind(b, button, "MENUPAGEFORWARD", code);
                 Bind(b, button, "MENUPAGEFORWARD2", code);
-                if (i < app::graphics::Count) {
-                    Bind(b, button, "LEFT", kRow + i * 3 + 1);
-                    Bind(b, button, "RIGHT", code);
-                    b.Exec(Call(button, "setOnFocus", {Callback(kRow + i * 3)}));
-                }
+                Bind(b, button, "LEFT", kRow + i * 3 + 1);
+                Bind(b, button, "RIGHT", code);
+                b.Exec(Call(button, "setOnFocus", {Callback(kRow + i * 3)}));
             }
             b.Set(V("_root.gEH"), "m_LocalEventHandler", Function([](Script& c) {
                 const auto key = Variable("keyCode");
                 const auto back = Binary(Binary(Equal(key, Input("MENUPAGEBACK")),
                     Equal(key, Input("MENUPAGEBACK2")), 0x11), Equal(key, Input("START")), 0x11);
-                c.If(back, [](Script& d) { Sound(d, "Back"); Signal(d, kCancel); });
+                c.If(back, [](Script& d) { Sound(d, "Back"); Signal(d, kBack); });
                 c.If(Not(back), [=](Script& d) {
                     d.If(Binary(Equal(key, Input("UP")), Equal(key, Input("DOWN")), 0x11),
                          [](Script& e) { Sound(e, "VertMove"); });
                     d.Exec(Call(Focus(), "handleDefaultInputs", {key}));
                 });
             }, {"keyCode", "controllerId"}));
-            b.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("DISPLAY SETTINGS"), S("Adjust Display Settings")}));
+            b.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("Display Settings"), S("[Adjust Display Settings]")}));
             b.Exec(Call(V("_root.gStdTitle.screen"), "hideOverview"));
             b.Exec(Call(Focus(), "selectItemByIdx", {I(0)}));
             b.Set(State(), "ready", B(true));
@@ -193,7 +188,7 @@ inline Script Refresh(const app::graphics::Page& page, bool main) {
                 a.Set(V("_root.gMainScreen.revengeDisplay" + std::to_string(i) + ".text_mc.subLabel_txt"), "text", S(value));
             }
         }
-        a.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("DISPLAY SETTINGS"), S(page.Hint())}));
+        a.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("Display Settings"), S(page.Hint())}));
     });
     return s;
 }
@@ -220,7 +215,7 @@ inline Script Close(bool main, bool restore) {
                 else b.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("$PauseTitle"), S("")}));
             });
         }
-        for (int i = 0; i < app::graphics::Count + 2; ++i) {
+        for (int i = 0; i < app::graphics::Count; ++i) {
             a.Exec(Call(V("_root.gCT"), "unregisterFromRoot", {Button(i)}));
             a.Exec(Call(Button(i), "removeMovieClip"));
         }

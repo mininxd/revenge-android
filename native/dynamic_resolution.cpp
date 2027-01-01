@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "app/app.h"
+#include "common/frame_rate.h"
 #include "common/menu.h"
 #include "common/options.h"
 #include "host.h"
@@ -26,7 +27,7 @@ constexpr uint32_t kStep = 5;                                // percent, as the 
 // Per-tier FPS hysteresis bands:
 //   - <= 30 FPS cap: comfort 26..30 (~5 FPS margin); raise at >= 26, drop only below 24.
 //   - ~60 FPS cap:   comfort 46..60 (~15 FPS margin); raise at >= 46, drop only below 43.
-//   - > 60 FPS cap:  floor at 60 FPS (~5 FPS margin); never drop while >= 55, raise at >= 58.
+//   - > 60 FPS cap:  follow the selected high-refresh budget, with hysteresis.
 struct FpsBand {
     float drop_fps;
     float severe_fps;
@@ -35,6 +36,9 @@ struct FpsBand {
 };
 
 FpsBand BandForTarget(float target) {
+    if (target < 30.0f) {
+        return {target * 0.80f, target * 0.65f, target * 0.90f, target * 0.95f};
+    }
     if (target <= 35.0f) {
         return {std::max(18.0f, target - 6.0f), std::max(15.0f, target - 9.0f),
                 std::max(20.0f, target - 4.0f), std::max(24.0f, target - 2.0f)};
@@ -42,8 +46,7 @@ FpsBand BandForTarget(float target) {
     if (target <= 65.0f) {
         return {target - 17.0f, target - 23.0f, target - 14.0f, target - 10.0f};
     }
-    // High refresh / >60 FPS cap: hold 60 FPS as the baseline so running 55-60+ never lowers scale.
-    return {55.0f, 48.0f, 58.0f, 60.0f};
+    return {target * 0.90f, target * 0.75f, target * 0.97f, target * 0.95f};
 }
 
 std::atomic<uint32_t> g_percent{0};  // 0 until play starts it, then the resolution in use
@@ -80,9 +83,10 @@ Range Bounds(const game::Options& o) {
 }
 
 uint32_t TargetFps() {
-    const uint32_t cap = app::Get().fps_cap;
-    if (cap >= 30u) return std::min(cap, 60u);
-    return std::clamp(game::Opt().dynamic_target_fps, 30u, 60u);
+    const uint32_t cap = game::g_present_fps_cap.load(std::memory_order_relaxed);
+    if (cap) return cap;
+    // Uncapped rendering still needs a finite GPU budget.
+    return app::frame_rate::ResolveCap(app::frame_rate::kDisplayRefresh, host::DisplayRefreshHz());
 }
 
 }  // namespace

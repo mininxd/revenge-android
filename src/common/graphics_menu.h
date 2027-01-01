@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string>
 
+#include "common/frame_rate.h"
+
 namespace input { struct Pad; }
 
 namespace app {
@@ -25,16 +27,16 @@ struct Page {
 };
 inline constexpr const char* kLabels[Count] = {
     "RENDER SCALE", "FPS CAP", "VSYNC", "ANISOTROPIC FILTERING", "DISPLAY LOGS"};
-inline constexpr uint32_t kFpsCapRefresh = 1;  // Settings::fps_cap: just under the display refresh rate
+inline constexpr uint32_t kFpsCapRefresh = frame_rate::kDisplayRefresh;
 
-enum class Action { Focus, Left, Right, Save, Cancel };
+enum class Action { Focus, Left, Right, Back };
 struct Command { Action action; int row = -1; };
 
-// Native Apt callbacks queue edits; only the game thread changes the draft.
+// Native Apt callbacks queue edits; apply them after the previous GPU frame completes.
 void Submit(Command command);
 bool InPause();
 const Page* Update(bool valid_context);
-bool SavePending();
+bool ChangesPending();
 void EndFrame();
 
 }  // namespace graphics

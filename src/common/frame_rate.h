@@ -1,0 +1,40 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace app::frame_rate {
+
+inline constexpr uint32_t kDisplayRefresh = 1;
+
+// Zero means uncapped. Other values below 30 are invalid settings.
+inline uint32_t ResolveCap(uint32_t cap, float display_hz) {
+    if (cap == kDisplayRefresh) {
+        if (!std::isfinite(display_hz) || display_hz < 30.0f) return 60;
+        return uint32_t(std::lround(std::clamp(display_hz, 30.0f, 1000.0f)));
+    }
+    return cap == 0 ? 0 : std::clamp(cap < 30 ? 60u : cap, 30u, 1000u);
+}
+
+inline bool HighRefresh(uint32_t resolved_cap) {
+    return resolved_cap == 0 || resolved_cap > 60;
+}
+
+inline uint32_t GuestCap(uint32_t interval) {
+    switch (interval) {
+        case 2: case 0x80000002u: return 30;
+        case 3: case 0x80000003u: return 20;
+        case 4: case 0x80000004u: return 15;
+        default: return 60;
+    }
+}
+
+inline uint32_t EffectiveCap(uint32_t resolved_cap, uint32_t interval, bool independent_simulation) {
+    const uint32_t guest = GuestCap(interval);
+    // Retain the title's deliberate half/third/quarter-rate presentation paths.
+    if (independent_simulation && guest == 60) return resolved_cap;
+    return resolved_cap ? std::min(resolved_cap, guest) : guest;
+}
+
+}  // namespace app::frame_rate

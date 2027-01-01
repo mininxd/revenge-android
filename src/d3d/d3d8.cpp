@@ -8,6 +8,7 @@
 #include <unordered_set>
 
 #include "app/app.h"
+#include "common/frame_rate.h"
 #include "common/menu.h"
 #include "common/options.h"
 #include "core/diag.h"
@@ -15,12 +16,14 @@
 #include "d3d/gpu_frame.h"
 #include "d3d/resource.h"
 #include "game/aspect_fix.h"
+#include "game/frame_timing.h"
 #include "game/object_logger.h"
 #include "game/rt_tracker.h"
 #include "game/touch_context.h"
 #include "gpu/backend.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
+#include "host.h"
 #include "surface_sync.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
@@ -731,7 +734,7 @@ void RotateBuffers() {
 HLE_STDCALL(D3DDevice_Swap, 1) {
     surface_sync::RegisterGameThread();
     game::WaitWhileUnfocused();
-    if (app::graphics::SavePending()) {
+    if (app::graphics::ChangesPending()) {
         // The renderer reads the live settings while processing the previous frame.
         std::lock_guard<std::recursive_mutex> lock(g_lock);
         if (g_backend) g_backend->Flush();
@@ -748,6 +751,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         }
         app::FinishHandover();
     }
+    uint32_t eff_cap = 60;
     uint64_t wait_frame = 0;
     bool do_wait = false;
     {
@@ -758,6 +762,25 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         kernel::SetSavedDataAddress(0);
         Walk(Dev(kDevPush));
         ApplyPendingGamma();
+        uint32_t pi = g_state.rs[gpu::kRsPresentationInterval];
+        if (kRenderState) {
+            const uint32_t mem_pi = R32(kRenderState + gpu::kRsPresentationInterval * 4u);
+            if (mem_pi) {
+                pi = mem_pi;
+                g_state.rs[gpu::kRsPresentationInterval] = mem_pi;
+            }
+        }
+        const uint32_t user_cap = app::Get().fps_cap;
+        const float hz = user_cap == app::frame_rate::kDisplayRefresh ? host::DisplayRefreshHz() : 60.0f;
+        const uint32_t resolved_cap = app::frame_rate::ResolveCap(user_cap, hz);
+        const bool independent_simulation = game::timing::HighRefreshActive();
+        eff_cap = app::frame_rate::EffectiveCap(resolved_cap, pi, independent_simulation);
+        // Publish before queuing Present so Vulkan uses this frame's cap too.
+        const uint32_t previous_cap = game::g_present_fps_cap.exchange(eff_cap, std::memory_order_relaxed);
+        if (previous_cap != eff_cap) {
+            LOGI("d3d: presentation interval %08X -> cap %u fps (user=%u, independent simulation=%d)",
+                 pi, eff_cap, user_cap, independent_simulation ? 1 : 0);
+        }
         if (g_backend) {
             g_backend->Present(SurfaceOf(g_buffers[1]));
             // the title records one frame while the GPU draws the one before it: a GPU bound frame rate then paces the
@@ -770,31 +793,8 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         }
     }
     if (do_wait) gpu::WaitGpuFrame(wait_frame);
-    uint32_t pi = g_state.rs[gpu::kRsPresentationInterval];
-    if (kRenderState) {
-        const uint32_t mem_pi = R32(kRenderState + gpu::kRsPresentationInterval * 4u);
-        if (mem_pi) {
-            pi = mem_pi;
-            g_state.rs[gpu::kRsPresentationInterval] = mem_pi;
-        }
-    }
-    uint32_t guest_cap = 60u;
-    switch (pi) {
-        case 2u: case 0x80000002u: guest_cap = 30u; break;
-        case 3u: case 0x80000003u: guest_cap = 20u; break;
-        case 4u: case 0x80000004u: guest_cap = 15u; break;
-        default: guest_cap = 60u; break;
-    }
-    const uint32_t user_cap = app::Get().fps_cap;
-    const uint32_t eff_cap = (user_cap >= 30u && user_cap != app::graphics::kFpsCapRefresh)
-                                 ? std::min(user_cap, guest_cap)
-                                 : guest_cap;
-    static std::atomic<uint32_t> s_last_pi{0xFFFFFFFFu};
-    if (s_last_pi.exchange(pi, std::memory_order_relaxed) != pi) {
-        LOGI("d3d: presentation interval %08X -> cap %u fps (guest=%u, user=%u)", pi, eff_cap, guest_cap, user_cap);
-    }
-    game::g_guest_fps_cap.store(guest_cap, std::memory_order_relaxed);
-    surface_sync::EndWorkFrame(eff_cap);
+    surface_sync::EndWorkFrame(eff_cap ? eff_cap : app::frame_rate::ResolveCap(
+        app::frame_rate::kDisplayRefresh, host::DisplayRefreshHz()));
     surface_sync::PaceTarget(eff_cap);
     surface_sync::BeginWorkFrame();
     game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dSwapNoLock);

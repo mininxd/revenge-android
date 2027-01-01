@@ -80,8 +80,7 @@ bool NativeEvent(X86Context& ctx, uint8_t* base, bool pause) {
                 native_ready = true;
                 LOGI("display: native menu components and input are ready");
             }
-            else if (code == kSave) app::graphics::Submit({Action::Save});
-            else if (code == kCancel) app::graphics::Submit({Action::Cancel});
+            else if (code == kBack) app::graphics::Submit({Action::Back});
             else if (code >= kRow) {
                 constexpr Action actions[] = {Action::Focus, Action::Left, Action::Right};
                 app::graphics::Submit({actions[(code - kRow) % 3], (code - kRow) / 3});
@@ -130,7 +129,7 @@ X86_FUNC(sub_00246C15) {
             native_ready = false;
             pending_frames = 0;
             if (!attached) {
-                app::graphics::Submit({app::graphics::Action::Cancel});
+                app::graphics::Submit({app::graphics::Action::Back});
                 LOGE("display: unable to allocate or execute native menu actions");
                 return;
             }
@@ -140,7 +139,7 @@ X86_FUNC(sub_00246C15) {
             Run(ctx, base, attached_pause ? ActivatePause : ActivateMain, game::display::Activate());
             if (++pending_frames == 180) {
                 LOGE("display: native menu components did not load; restoring the original menu");
-                app::graphics::Submit({app::graphics::Action::Cancel});
+                app::graphics::Submit({app::graphics::Action::Back});
             }
         }
         if (native_ready && (pending_frames || page->values != last_page.values ||

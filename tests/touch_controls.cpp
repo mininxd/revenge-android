@@ -198,10 +198,10 @@ static void CheckGraphics() {
     using apt_test::Get;
     auto& settings = app::Get();
     auto& options = game::Opt();
-    settings.render_percent = 50; settings.fps_cap = 60;
+    settings.render_percent = 50; settings.fps_cap = 120;
     settings.vsync = false; settings.aniso = 0;
     options.display_logs = 0; options.present_mode = 2; options.touch_controls = true;
-    saves = 0;
+    save_ok = true; saves = 0;
     kernel::W32(0x46D408, 0x10000);
     auto select = [](int code) {
         X86Context ctx{}; ctx.esp = 0x50000;
@@ -226,24 +226,36 @@ static void CheckGraphics() {
     kernel::W32(0x5D817C, 0x5D8FA0);
     apt_vm.Setup(true);
     stage();
-    assert(apt_vm.Path("gMainScreen.btnOnline.text_mc.subLabel_txt.text").String() == "Adjust Display Settings");
+    assert(apt_vm.Path("gMainScreen.btnOnline.text_mc.subLabel_txt.text").String() == "[Adjust Display Settings]");
     assert(apt_vm.Path("gMainScreen.btnMulti.text_mc.subLabel_txt.text").String() == "original subtitle");
     const auto old_items = apt_vm.Path("gFM.m_arrItems"), old_handler = apt_vm.Path("gEH.m_LocalEventHandler");
     select(2); stage(); stage();
     assert(app::MenuOpen() && text(0) == "RENDER SCALE" && text(0, true) == "< 50% >" && saves == 0);
-    assert(apt_vm.Path("gFM.m_nInputs").Number() == 7);
+    // Preserve a higher limit when opening or editing another row.
+    assert(text(1, true) == "< 120 FPS >" && settings.fps_cap == 120);
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == gfx::Count);
     assert(!apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
     assert(!Frame().empty()); // native menus retain the virtual controller
     apt_vm.Key("RIGHT"); apt_vm.Key("DOWN"); apt_vm.Key("LEFT"); stage();
-    assert(text(0, true) == "< 60% >" && text(1, true) == "< 30 FPS >" && settings.render_percent == 50);
+    assert(settings.fps_cap == 90 && text(1, true) == "< 90 FPS >");
+    apt_vm.Key("LEFT"); apt_vm.Key("LEFT"); stage();
+    assert(text(0, true) == "< 60% >" && text(1, true) == "< 30 FPS >");
+    assert(app::MenuOpen() && settings.render_percent == 60 && settings.fps_cap == 30 && saves == 2);
     apt_vm.Key("MENUPAGEBACK"); stage();
-    assert(!app::MenuOpen() && settings.fps_cap == 60 && saves == 0);
+    assert(!app::MenuOpen() && settings.render_percent == 60 && settings.fps_cap == 30 && saves == 2);
     assert(apt_vm.Components() == 0);
     assert(apt_vm.Path("gFM.m_arrItems") == old_items && apt_vm.Path("gEH.m_LocalEventHandler") == old_handler);
     assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2 && apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
+    // An edit and Back arriving together still apply and persist that edit.
+    select(2); stage(); stage();
+    apt_vm.Key("RIGHT"); apt_vm.Key("MENUPAGEBACK"); stage();
+    assert(!app::MenuOpen() && settings.render_percent == 75 && settings.fps_cap == 30 && saves == 3);
+    assert(apt_vm.Components() == 0 && apt_vm.Path("gFM.m_arrItems") == old_items);
 
     kernel::W32(0x5D817C, 0x5D8C78); kernel::W32(0x5D8C9C, 1);
     for (auto id : {0x1D, 0x1E, 0x1F}) {
+        settings.render_percent = 50; settings.fps_cap = 60; settings.vsync = false; settings.aniso = 0;
+        options.display_logs = 0; options.fps_counter = false; saves = 0;
         const bool multiplayer = id == 0x1E;
         Context(TouchMode::Menu, id, false, true, false, true);
         apt_vm.Setup(false, multiplayer);
@@ -255,6 +267,7 @@ static void CheckGraphics() {
         assert(Get(original, "3") == retry);
         assert(apt_vm.Path("gMainScreen.resume_btn._y").Number() == 252);
         assert(apt_vm.Path("gMainScreen.revengeDisplayButton._visible").Bool());
+        assert(apt_vm.Path("gMainScreen.revengeDisplayButton.text_mc.label_txt.text").String() == "Display Settings");
         assert(apt_vm.Components() == 1);
         // Repeated Apt passes must not insert or move another row.
         stage(); assert(apt_vm.Path("gMainScreen.resume_btn._y").Number() == 252);
@@ -262,16 +275,24 @@ static void CheckGraphics() {
         apt_vm.Method(apt_vm.Path("gFM"), "handleDefaultInputs", {apt_vm.Path("INPUTCODE.MENUPAGEFORWARD")});
         stage(); stage();
         assert(app::MenuOpen() && text(0).find("50%") != std::string::npos);
-        for (int i = 0; i < gfx::Count; ++i) { apt_vm.Key("RIGHT"); apt_vm.Key("DOWN"); }
+        assert(apt_vm.Path("gFM.m_nInputs").Number() == gfx::Count);
+        for (int i = 0; i < gfx::Count; ++i) {
+            apt_vm.Key("RIGHT");
+            if (i + 1 < gfx::Count) apt_vm.Key("DOWN");
+        }
         stage();
         assert(text(0).find("60%") != std::string::npos && text(1).find("90 FPS") != std::string::npos);
+        assert(app::MenuOpen() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 90);
+        assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
         save_ok = false;
-        apt_vm.Key("MENUPAGEFORWARD"); stage(); stage();
-        assert(app::MenuOpen() && settings.fps_cap == 60 && options.display_logs == 0 && saves == 0);
+        apt_vm.Key("RIGHT"); stage(); stage();
+        assert(app::MenuOpen() && settings.fps_cap == 90 && options.display_logs == 2 && saves == 1);
         assert(apt_vm.Path("gStdTitle.screen.subtitle").String().starts_with("CANNOT SAVE"));
         save_ok = true;
-        apt_vm.Key("MENUPAGEFORWARD"); stage(); stage();
-        assert(!app::MenuOpen() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 90);
+        apt_vm.Key("LEFT"); stage(); stage();
+        assert(app::MenuOpen() && saves == 2 && settings.render_percent == 60 && settings.fps_cap == 90);
+        apt_vm.Key("MENUPAGEBACK"); stage();
+        assert(!app::MenuOpen() && saves == 2);
         assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
         assert(options.touch_controls && options.present_mode == 2 && options.dynamic_target_fps == 90);
         assert(apt_vm.Path("gFM.m_arrItems") == original && apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2);
@@ -279,10 +300,12 @@ static void CheckGraphics() {
         settings.render_percent = 50; settings.fps_cap = 60; settings.vsync = false; settings.aniso = 0;
         options.display_logs = 0; saves = 0;
     }
-    // A forced transition cancels the draft without restoring focus into a new screen.
+    // A forced transition preserves live edits without restoring focus into a new screen.
     select(game::display::kOpen); stage(); stage();
     assert(app::MenuOpen());
-    kernel::W32(0x5D8C9C, 2); stage(); assert(!app::MenuOpen() && saves == 0);
+    apt_vm.Key("RIGHT"); stage();
+    assert(settings.render_percent == 60 && saves == 1);
+    kernel::W32(0x5D8C9C, 2); stage(); assert(!app::MenuOpen() && settings.render_percent == 60 && saves == 1);
     kernel::W32(0x5D8C9C, 1);
     Context(TouchMode::Menu, 0x19, false, true); stage();
     // Restore the normal test context for the remaining layout checks.

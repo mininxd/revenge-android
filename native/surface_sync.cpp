@@ -328,8 +328,14 @@ uint64_t NextAlignedPresentNs(int64_t now_ns, uint64_t target_period_ns, int64_t
 }
 
 void PaceTarget(uint32_t cap) {
-    static int64_t next_ns = 0;
+    static thread_local int64_t next_ns = 0;
+    static thread_local uint32_t previous_cap = 0;
     int64_t now_ns = MonoNowNs();
+    if (cap != previous_cap) {
+        // A live cap change must not inherit the slower rate's next deadline.
+        next_ns = now_ns;
+        previous_cap = cap;
+    }
     if (!cap) {
         g_need_choreo.store(false, std::memory_order_release);
         next_ns = now_ns;

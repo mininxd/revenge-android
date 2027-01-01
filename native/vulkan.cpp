@@ -3069,6 +3069,7 @@ private:
     void* current_anw_ = nullptr;
     uint64_t display_refresh_ns_ = 0;
     int64_t last_desired_present_ns_ = 0;
+    uint32_t last_desired_cap_ = 0;
     uint32_t present_id_ = 0;
     std::vector<VkImage> swap_images_;
     std::vector<VkImageView> swap_views_;
@@ -7928,16 +7929,15 @@ void VulkanBackend::UpdateWindowFrameRate() {
     const uint32_t cap = app::Get().fps_cap;
     const float display_hz = host::DisplayRefreshHz();
     float want_hz = 60.0f;
-    bool fixed = true;
     if (cap == app::graphics::kFpsCapRefresh) {
         want_hz = (display_hz > 1.0f) ? display_hz : 60.0f;
     } else if (cap > 0u) {
-        want_hz = float(cap);
+        want_hz = float(app::frame_rate::ResolveCap(cap, display_hz));
     } else {
         want_hz = (display_hz >= 60.0f) ? display_hz : 120.0f;
-        fixed = false;
     }
-    surface_sync::NotifyWindow(current_anw_, want_hz, fixed);
+    // Game content can adapt to the panel's rate; FIXED_SOURCE is for video.
+    surface_sync::NotifyWindow(current_anw_, want_hz, false);
 }
 
 void VulkanBackend::CheckSwapchainSuboptimal() {
@@ -9009,21 +9009,20 @@ void VulkanBackend::Present(const Surface& front) {
         pi.pSwapchains = &swap_;
         pi.pImageIndices = &index;
         if (display_timing_ok_) {
-            const uint32_t cap = app::Get().fps_cap;
+            const uint32_t cap = game::g_present_fps_cap.load(std::memory_order_relaxed);
+            if (cap != last_desired_cap_) {
+                last_desired_present_ns_ = 0;
+                last_desired_cap_ = cap;
+            }
             if (vk_perf::ShouldUseDesiredPresentTime(display_timing_ok_, vsync_, cap, present_mode_)) {
                 pt.presentID = ++present_id_;
-                uint32_t eff_cap = cap;
-                if (cap == app::graphics::kFpsCapRefresh) {
-                    const uint32_t hz = uint32_t(std::lround(host::DisplayRefreshHz()));
-                    eff_cap = (hz > 33u) ? (hz - 3u) : 60u;
-                }
-                const uint32_t guest_cap = game::g_guest_fps_cap.load(std::memory_order_relaxed);
-                eff_cap = std::min(eff_cap, std::max(guest_cap, 15u));
                 pt.desiredPresentTime = surface_sync::NextAlignedPresentNs(
-                    surface_sync::MonoNowNs(), 1000000000ull / std::max(eff_cap, 15u), last_desired_present_ns_);
+                    surface_sync::MonoNowNs(), 1000000000ull / cap, last_desired_present_ns_);
                 pti.swapchainCount = 1;
                 pti.pTimes = &pt;
                 pi.pNext = &pti;
+            } else {
+                last_desired_present_ns_ = 0;
             }
         }
         VkResult r = vkQueuePresentKHR(queue_, &pi);

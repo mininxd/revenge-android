@@ -15,7 +15,7 @@ namespace graphics {
 namespace {
 
 constexpr uint32_t kScales[] = {30, 50, 60, 75, 100, 125, 150, 175, 200};
-constexpr uint32_t kCaps[] = {30, 60, 90, 120, kFpsCapRefresh, 0};
+constexpr uint32_t kCaps[] = {30, 60, 90, 120, 144, 165, 240, kFpsCapRefresh, 0};
 constexpr uint32_t kSync[] = {0, 1};
 constexpr uint32_t kFilters[] = {0, 2, 4, 8, 16};
 constexpr uint32_t kLogs[] = {0, 1, 2, 3};
@@ -26,23 +26,25 @@ std::atomic<bool> open{false};
 bool pause_page = false;
 Page page;
 bool drawn = false;
-bool saving = false;
+bool changes_pending = false;
 std::mutex input_lock;
 std::vector<Command> commands;
 
 Page Current() {
     const auto& s = Get();
-    return {{s.render_percent, s.fps_cap, uint32_t(s.vsync), s.aniso, std::min(game::Opt().display_logs, 3u)}};
+    const uint32_t cap = s.fps_cap == kFpsCapRefresh ? kFpsCapRefresh
+                                                  : frame_rate::ResolveCap(s.fps_cap, 60.0f);
+    return {{s.render_percent, cap, uint32_t(s.vsync), s.aniso, std::min(game::Opt().display_logs, 3u)}};
 }
 
-void Apply(const Page& draft) {
+void Apply(const Page& settings) {
     auto& s = Get();
     auto& o = game::Opt();
-    s.render_percent = draft.values[Scale];
-    s.fps_cap = draft.values[FrameCap];
-    s.vsync = draft.values[VSync] != 0;
-    s.aniso = draft.values[Filtering];
-    o.display_logs = draft.values[Logs];
+    s.render_percent = settings.values[Scale];
+    s.fps_cap = settings.values[FrameCap];
+    s.vsync = settings.values[VSync] != 0;
+    s.aniso = settings.values[Filtering];
+    o.display_logs = settings.values[Logs];
     o.fps_counter = o.display_logs != 0;
     if (s.fps_cap >= 30) o.dynamic_target_fps = s.fps_cap;
 }
@@ -52,7 +54,6 @@ void Close() {
         touch::ClearAllInputs();
         input::NotifyOverlayClosed();
     }
-    saving = false;
     std::lock_guard guard(input_lock);
     commands.clear();
 }
@@ -60,11 +61,13 @@ void Close() {
 void Show(bool pause) {
     touch::ClearAllInputs();
     input::NotifyOverlayClosed();
-    page = Current();
+    // A last edit followed by Back still applies at this frame's safe point.
+    if (!changes_pending) page = Current();
+    page.selected = Scale;
+    page.save_error = false;
     page.values[Scale] = std::clamp(page.values[Scale], 30u, 200u);
     page.values[Filtering] = std::min(page.values[Filtering], 16u);
     pause_page = pause;
-    saving = false;
     drawn = true;
     open.store(true, std::memory_order_release);
 }
@@ -97,10 +100,10 @@ std::string Page::Value(int row) const {
 }
 
 const char* Page::Hint() const {
-    if (save_error) return "CANNOT SAVE SETTINGS. CHECK STORAGE AND RETRY.";
+    if (save_error) return "CANNOT SAVE SETTINGS. CHANGES REMAIN ACTIVE FOR THIS SESSION.";
     constexpr const char* hints[Count] = {
         "LOWER FOR SMOOTHER PLAY OR RAISE FOR MORE DETAIL.",
-        "SET A FRAME LIMIT. THE GAME MAY RUN AT A LOWER RATE.",
+        "ABOVE 60 FPS IS EXPERIMENTAL. PHYSICS STAYS AT ITS ORIGINAL TICK RATE.",
         "SYNC FRAMES TO THE DISPLAY TO REDUCE TEARING.",
         "KEEP ROAD TEXTURES SHARP IN THE DISTANCE.",
         "SHOW FRAME RATE AND PERFORMANCE DURING PLAY."};
@@ -126,36 +129,25 @@ const Page* Update(bool valid_context) {
         if (!open.load(std::memory_order_acquire)) break;
         if (command.row >= 0 && command.row < Count) page.selected = command.row;
         switch (command.action) {
-            case Action::Cancel: Close(); return nullptr;
-            case Action::Save: saving = true; break;
-            case Action::Left: Step(-1); page.save_error = false; break;
-            case Action::Right: Step(1); page.save_error = false; break;
+            case Action::Back: Close(); return nullptr;
+            case Action::Left: Step(-1); page.save_error = false; changes_pending = true; break;
+            case Action::Right: Step(1); page.save_error = false; changes_pending = true; break;
             case Action::Focus: break;
         }
     }
     return open.load(std::memory_order_acquire) ? &page : nullptr;
 }
 
-bool SavePending() { return saving; }
+bool ChangesPending() { return changes_pending; }
 
 void EndFrame() {
     if (!drawn && open.load(std::memory_order_relaxed)) Close();
     drawn = false;
-    if (!saving) return;
-    saving = false;
-    const auto previous = Current();
-    auto& o = game::Opt();
-    const bool counter = o.fps_counter;
-    const uint32_t target = o.dynamic_target_fps;
+    if (!changes_pending) return;
+    changes_pending = false;
     Apply(page);
-    if (!TrySaveSettings()) {
-        Apply(previous);
-        o.fps_counter = counter;
-        o.dynamic_target_fps = target;
-        page.save_error = true;
-        return;
-    }
-    Close();
+    // Keep the live adjustment even if storage is unavailable; the next edit retries.
+    page.save_error = !TrySaveSettings();
 }
 
 }  // namespace graphics
