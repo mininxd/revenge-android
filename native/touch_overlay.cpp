@@ -331,7 +331,10 @@ void DrawDisplayLogs(const View& v, uint32_t mode, bool touch_visible, std::vect
     } else {
         std::snprintf(vert_buf, sizeof(vert_buf), "%llu", (unsigned long long)snap.vertices);
     }
-    const char* app_ver = (snap.app_version && snap.app_version[0]) ? snap.app_version : "1.0.1";
+    const char* app_ver = (snap.app_version && snap.app_version[0]) ? snap.app_version : "1.1";
+    char cap_buf[24] = {};
+    if (snap.fps_cap) std::snprintf(cap_buf, sizeof(cap_buf), "%u", snap.fps_cap);
+    else std::snprintf(cap_buf, sizeof(cap_buf), "Unlimited");
     const char* dev_name = (snap.device_name && snap.device_name[0]) ? snap.device_name : "Android";
     const char* cpu_name = (snap.cpu_name && snap.cpu_name[0]) ? snap.cpu_name : "ARM64";
     const char* gpu_name = (snap.gpu_name && snap.gpu_name[0]) ? snap.gpu_name : "Vulkan";
@@ -347,7 +350,8 @@ void DrawDisplayLogs(const View& v, uint32_t mode, bool touch_visible, std::vect
                       "FPS: %d (%.1f ms)  |  CPU: %d%%  |  GPU: %d%%",
                       fps_i, double(snap.frame_ms), cpu_i, gpu_i);
         std::snprintf(lines[line_count++], sizeof(lines[0]),
-                      "v%s  |  Vertex: %s", app_ver, vert_buf);
+                      "v%s  |  Cap: %s  |  Display: %.0f Hz  |  Vertex: %s",
+                      app_ver, cap_buf, double(snap.display_hz), vert_buf);
         std::snprintf(lines[line_count++], sizeof(lines[0]),
                       "%s, %s, %s", dev_name, cpu_name, gpu_name);
     } else {
@@ -361,12 +365,12 @@ void DrawDisplayLogs(const View& v, uint32_t mode, bool touch_visible, std::vect
                       fps_i, double(snap.frame_ms), p1_i, cpu_i, gpu_i);
         if (snap.temp_c > 0.f) {
             std::snprintf(lines[line_count++], sizeof(lines[0]),
-                          "Res: %u%% (%ux%u)  |  Temp: %.1fC",
-                          snap.render_pct, snap.render_w, snap.render_h, double(snap.temp_c));
+                          "Res: %u%% (%ux%u)  |  Cap: %s  |  Display: %.0f Hz  |  Temp: %.1fC",
+                          snap.render_pct, snap.render_w, snap.render_h, cap_buf, double(snap.display_hz), double(snap.temp_c));
         } else {
             std::snprintf(lines[line_count++], sizeof(lines[0]),
-                          "Res: %u%% (%ux%u)",
-                          snap.render_pct, snap.render_w, snap.render_h);
+                          "Res: %u%% (%ux%u)  |  Cap: %s  |  Display: %.0f Hz",
+                          snap.render_pct, snap.render_w, snap.render_h, cap_buf, double(snap.display_hz));
         }
         std::snprintf(lines[line_count++], sizeof(lines[0]),
                       "Draws: %u  |  Verts: %s  |  Cull: %u",

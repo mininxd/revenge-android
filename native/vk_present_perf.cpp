@@ -128,7 +128,9 @@ VkPresentModeKHR PickPresentMode(const std::vector<VkPresentModeKHR>& modes, boo
 }
 
 bool ShouldUseDesiredPresentTime(bool display_timing_ok, bool vsync, uint32_t fps_cap, VkPresentModeKHR mode) {
-    if (!display_timing_ok || vsync || fps_cap == 0u) return false;
+    // The game thread already paces high-refresh frames. A second future
+    // deadline here can keep MAILBOX images queued past the next display slot.
+    if (!display_timing_ok || vsync || fps_cap == 0u || fps_cap > 60u) return false;
     return mode != VK_PRESENT_MODE_IMMEDIATE_KHR && !IsSharedPresentMode(mode);
 }
 

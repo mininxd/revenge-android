@@ -21,6 +21,18 @@ inline bool HighRefresh(uint32_t resolved_cap) {
     return resolved_cap == 0 || resolved_cap > 60;
 }
 
+inline float MaximumRefreshHz(float supported_hz, float current_hz) {
+    const auto valid = [](float hz) { return std::isfinite(hz) && hz >= 30.0f && hz <= 1000.0f; };
+    if (valid(supported_hz)) return supported_hz;
+    return valid(current_hz) ? current_hz : 60.0f;
+}
+
+inline float SurfaceRefreshHz(uint32_t setting, float maximum_hz) {
+    maximum_hz = MaximumRefreshHz(0.0f, maximum_hz);
+    const uint32_t cap = ResolveCap(setting, maximum_hz);
+    return cap ? std::min(float(cap), maximum_hz) : maximum_hz;
+}
+
 inline uint32_t GuestCap(uint32_t interval) {
     switch (interval) {
         case 2: case 0x80000002u: return 30;

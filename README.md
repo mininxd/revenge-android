@@ -55,6 +55,8 @@ Graphics Settings appears on the main menu with the subtitle “[Adjust Display 
 
 Above 60 FPS is experimental. During normal races, an elapsed-time scheduler allows extra rendered frames without forcing an extra physics tick. Simulation keeps its original fixed timestep and catch-up limit; menus, timer startup, forced frame advancement and the game's deliberate 30/20/15 FPS presentation paths keep their original limits. Host pacing, Vulkan presentation timing and dynamic resolution use the effective rendering cap. This does not add motion interpolation: vehicles and other simulation-driven objects can still move in 60 Hz steps. Higher caps need a suitable display and enough CPU/GPU performance, and gameplay compatibility still needs device testing.
 
+Display Refresh targets the highest supported panel rate at the current physical resolution, even if Android is currently running at 60 Hz. Unlimited also requests that panel rate; numeric caps above the panel maximum keep their CPU limit while requesting a supported display rate. Above 60 FPS, the CPU limiter owns pacing and Vulkan does not add a second future presentation deadline. Full and Debug display logs show the effective cap and actual display Hz alongside measured FPS. The app log records those values every two seconds, including short gameplay sections that the less frequent renderer summaries can miss.
+
 ### Installing game files
 
 Revenge uses the same storage and import flow as **MC3D Remix**:

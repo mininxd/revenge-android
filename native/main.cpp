@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <android/log.h>
+#include <jni.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
 
@@ -27,6 +28,7 @@
 #include "app/app.h"
 #include "audio/output.h"
 #include "build_info.h"
+#include "common/frame_rate.h"
 #include "common/graphics_menu.h"
 #include "common/options.h"
 #include "core/input.h"
@@ -45,6 +47,7 @@ std::atomic<int> g_win_h{0};
 std::atomic<bool> g_foreground{true};
 std::atomic<uint32_t> g_surface_epoch{0};
 std::atomic<uint32_t> g_resize_epoch{0};
+std::atomic<float> g_max_refresh_hz{0.0f};
 std::mutex g_foreground_lock;
 std::condition_variable g_foreground_cv;
 
@@ -116,6 +119,24 @@ app::Mode ScreenMode() {
     return {std::max(w, h), std::min(w, h)};
 }
 
+void RefreshSupportedDisplayRate() {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (!env || !activity) return;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID getter = cls ? env->GetMethodID(cls, "getMaximumRefreshRate", "()F") : nullptr;
+    float hz = 0.0f;
+    if (!env->ExceptionCheck() && getter) hz = env->CallFloatMethod(activity, getter);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    } else if (std::isfinite(hz) && hz >= 30.0f && hz <= 1000.0f) {
+        g_max_refresh_hz.store(hz, std::memory_order_relaxed);
+        LOGI("display: maximum supported refresh %.1f Hz", hz);
+    }
+    if (cls) env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+}
+
 float RefreshRate() {
     const float measured = surface_sync::MeasuredRefreshHz();
     if (measured > 1.0f) return measured;
@@ -133,6 +154,10 @@ bool Foreground() { return g_foreground; }
 uint32_t SurfaceEpoch() { return g_surface_epoch; }
 uint32_t WindowResizeEpoch() { return g_resize_epoch.load(std::memory_order_acquire); }
 float DisplayRefreshHz() { return RefreshRate(); }
+float DisplayMaxRefreshHz() {
+    const float maximum = g_max_refresh_hz.load(std::memory_order_relaxed);
+    return maximum > 0.0f ? maximum : app::frame_rate::MaximumRefreshHz(0.0f, RefreshRate());
+}
 
 void WaitForeground() {
     std::unique_lock lock(g_foreground_lock);
@@ -537,6 +562,8 @@ void UpdateDisplayLogs(const DisplayLogsFrame& frame) {
 
 DisplayLogsSnapshot GetDisplayLogs() {
     DisplayLogsSnapshot snap{};
+    snap.fps_cap = game::g_present_fps_cap.load(std::memory_order_relaxed);
+    snap.display_hz = DisplayRefreshHz();
     {
         std::lock_guard lock(g_diag_lock);
         EnsureHardwareInfoLocked();
@@ -784,6 +811,7 @@ void Dispatch(const SDL_Event& e) {
             touch::ClearAllInputs();
             break;
         case SDL_EVENT_DID_ENTER_FOREGROUND:
+            RefreshSupportedDisplayRate();
             SetForeground(true);
             host::RefreshWindowPixels();
             g_resize_epoch.fetch_add(1u, std::memory_order_release);
@@ -850,6 +878,7 @@ int main(int, char**) {
     SDL_StopTextInput(g_window);
 
     host::RefreshWindowPixels();
+    RefreshSupportedDisplayRate();
 
     app::GameFiles game;
     if (!app::FindGame(game)) {

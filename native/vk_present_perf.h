@@ -34,7 +34,7 @@ VkPresentModeKHR PickPresentMode(const std::vector<VkPresentModeKHR>& modes, boo
 bool IsSharedPresentMode(VkPresentModeKHR mode);
 
 // Returns true when VK_GOOGLE_display_timing should attach a desiredPresentTime target.
-// Bypassed on IMMEDIATE and shared-present modes so SurfaceFlinger does not hold frames back.
+// Bypassed above 60 FPS (already CPU paced), on IMMEDIATE, and on shared-present modes.
 bool ShouldUseDesiredPresentTime(bool display_timing_ok, bool vsync, uint32_t fps_cap, VkPresentModeKHR mode);
 
 // Staging copy budget per frame for FlushPendingPromotes().

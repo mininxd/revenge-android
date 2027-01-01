@@ -27,7 +27,7 @@ app::Settings& app::Get() { static Settings settings; return settings; }
 #if __has_include("app/game_info.h")
 app::Renderer app::DefaultRenderer() { return Renderer::Vulkan; }
 #endif
-namespace host { float DisplayRefreshHz() { return display_hz; } }
+namespace host { float DisplayMaxRefreshHz() { return display_hz; } }
 
 X86_EXTERN_FUNC(sub_00014660);
 X86_EXTERN_FUNC(sub_001BBD00);
@@ -180,6 +180,18 @@ static void CheckCaps() {
     assert(ResolveCap(1, std::numeric_limits<float>::quiet_NaN()) == 60);
     assert(ResolveCap(2, 120) == 60);
     assert(ResolveCap(0, 120) == 0);
+    // Auto must use panel capabilities even while Android is still at 60 Hz.
+    assert(ResolveCap(1, MaximumRefreshHz(120, 60)) == 120);
+    assert(ResolveCap(1, MaximumRefreshHz(90, 60)) == 90);
+    assert(MaximumRefreshHz(0, 90) == 90);
+    assert(MaximumRefreshHz(std::numeric_limits<float>::quiet_NaN(), 120) == 120);
+    assert(MaximumRefreshHz(165, 0) == 165);
+    assert(MaximumRefreshHz(120, 120.4f) == 120); // measured jitter must not change the panel request
+    assert(MaximumRefreshHz(0, 0) == 60);
+    assert(SurfaceRefreshHz(1, 120) == 120);
+    assert(SurfaceRefreshHz(0, 144) == 144);
+    assert(SurfaceRefreshHz(165, 90) == 90);
+    assert(SurfaceRefreshHz(30, 90) == 30);
     for (uint32_t cap : {0u, 30u, 60u, 90u, 120u, 144u, 165u, 240u}) {
         assert(EffectiveCap(cap, 1, true) == cap);
         assert(EffectiveCap(cap, 0x80000000u, true) == cap);

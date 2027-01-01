@@ -3292,6 +3292,7 @@ private:
     float ema_frame_ms_ = 16.67f;
     std::chrono::steady_clock::time_point last_present_t_ = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point fps_t_ = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point last_timing_log_ = fps_t_;
     uint64_t fps_n_ = 0;
 };
 
@@ -7927,15 +7928,7 @@ void VulkanBackend::RecordLate(uint32_t data) {
 void VulkanBackend::UpdateWindowFrameRate() {
     if (!current_anw_) return;
     const uint32_t cap = app::Get().fps_cap;
-    const float display_hz = host::DisplayRefreshHz();
-    float want_hz = 60.0f;
-    if (cap == app::graphics::kFpsCapRefresh) {
-        want_hz = (display_hz > 1.0f) ? display_hz : 60.0f;
-    } else if (cap > 0u) {
-        want_hz = float(app::frame_rate::ResolveCap(cap, display_hz));
-    } else {
-        want_hz = (display_hz >= 60.0f) ? display_hz : 120.0f;
-    }
+    const float want_hz = app::frame_rate::SurfaceRefreshHz(cap, host::DisplayMaxRefreshHz());
     // Game content can adapt to the panel's rate; FIXED_SOURCE is for video.
     surface_sync::NotifyWindow(current_anw_, want_hz, false);
 }
@@ -9074,6 +9067,13 @@ void VulkanBackend::Present(const Surface& front) {
         fps_ = fps_n_ / el;
         fps_n_ = 0;
         fps_t_ = now;
+    }
+    if (now - last_timing_log_ >= std::chrono::seconds(2)) {
+        last_timing_log_ = now;
+        LOGI("frame timing: fps=%.1f frame=%.2fms cap=%u display=%.1fHz maximum=%.1fHz mode=%s vsync=%d",
+             fps_, ema_frame_ms_, game::g_present_fps_cap.load(std::memory_order_relaxed),
+             host::DisplayRefreshHz(), host::DisplayMaxRefreshHz(),
+             vk_perf::PresentModeLabel(present_mode_), vsync_ ? 1 : 0);
     }
     host::DisplayLogsFrame dlf{};
     dlf.fps = float(fps_);

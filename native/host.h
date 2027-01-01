@@ -22,6 +22,8 @@ uint32_t SurfaceEpoch();
 uint32_t WindowResizeEpoch();
 // active display refresh rate in Hz (prefers live Choreographer/display timing when available)
 float DisplayRefreshHz();
+// Highest supported refresh rate at the display's current physical resolution.
+float DisplayMaxRefreshHz();
 // the game thread, before a present: returns once the app is in front again
 void WaitForeground();
 // the window's size in pixels
@@ -59,7 +61,9 @@ struct DisplayLogsSnapshot {
     uint32_t render_pct = 100;
     uint32_t render_w = 0;
     uint32_t render_h = 0;
-    const char* app_version = "1.0.1";
+    const char* app_version = "1.1";
+    uint32_t fps_cap = 60;
+    float display_hz = 60.0f;
     const char* build_commit = "";
     const char* vulkan_api = "Vulkan";
     const char* android_ver = "";

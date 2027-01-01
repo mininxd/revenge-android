@@ -23,6 +23,7 @@ import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -59,6 +60,7 @@ public class RevengeActivity extends SDLActivity {
     private AlertDialog dialog;
     private boolean notNow;
     private boolean resumed;
+    private volatile float maximumRefreshRate;
     private volatile boolean importing;
     private S3GameDownloader download;
     private String setupError;
@@ -127,6 +129,30 @@ public class RevengeActivity extends SDLActivity {
         }
     }
 
+    // SDL's Android display mode describes the active rate only. Keep the
+    // supported maximum separately so selecting Display Refresh can leave 60 Hz.
+    private void refreshDisplayRates() {
+        try {
+            Display display = getWindowManager().getDefaultDisplay();
+            Display.Mode current = display.getMode();
+            float maximum = current.getRefreshRate();
+            for (Display.Mode mode : display.getSupportedModes()) {
+                if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                        && mode.getPhysicalHeight() == current.getPhysicalHeight()) {
+                    maximum = Math.max(maximum, mode.getRefreshRate());
+                }
+            }
+            maximumRefreshRate = maximum;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not query display refresh rates", e);
+        }
+    }
+
+    // Read by the SDL host through JNI; display queries stay on the UI thread.
+    public float getMaximumRefreshRate() {
+        return maximumRefreshRate;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
@@ -136,6 +162,7 @@ public class RevengeActivity extends SDLActivity {
         });
 
         super.onCreate(savedInstanceState);
+        refreshDisplayRates();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemUi();
 
@@ -164,6 +191,7 @@ public class RevengeActivity extends SDLActivity {
 
     @Override
     protected void onResume() {
+        refreshDisplayRates();
         super.onResume();
         resumed = true;
         hideSystemUi();
@@ -211,6 +239,7 @@ public class RevengeActivity extends SDLActivity {
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (hasFocus) refreshDisplayRates();
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             hideSystemUi();
