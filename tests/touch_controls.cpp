@@ -493,7 +493,7 @@ int main(int argc, char** argv) {
     const auto gas_b = defaults.Bounds(Gas, screen);
     const auto drift_b = defaults.Bounds(Drift, screen);
     assert(drift_b.y + drift_b.h <= gas_b.y);
-    // Swipe up to engage Auto-Gas. Tapping the arrows or Gas cancels it; braking only interrupts it.
+    // Only the Auto-Gas chevrons or the pedal cancel the lock, not steering arrows.
     const AutoGasTarget ag = ComputeAutoGasTarget(defaults, screen);
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
     Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
@@ -501,21 +501,37 @@ int main(int argc, char** argv) {
     Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
     now += 64;
     assert(Poll().analog[7] == 255);  // Auto-Gas stays locked with no fingers down
-    const auto active_gas = Frame();
-    assert(std::any_of(active_gas.begin(), active_gas.end(), [&](const Quad& q) {
-        return q.mode == 0 && std::abs((q.x0 + q.x1) * .5f - ag.cx) < .01f &&
-               std::abs((q.y0 + q.y1) * .5f - ag.cy) < .01f && q.r == .58f && q.g == 1.f && q.b == .72f;
-    }));
+    const auto gas_locked = [&] {
+        const auto frame = Frame();
+        return std::any_of(frame.begin(), frame.end(), [&](const Quad& q) {
+            return q.mode == 0 && std::abs((q.x0 + q.x1) * .5f - ag.cx) < .01f &&
+                   std::abs((q.y0 + q.y1) * .5f - ag.cy) < .01f && q.r == .58f && q.g == 1.f && q.b == .72f;
+        });
+    };
+    assert(gas_locked());
+    Finger(SDL_EVENT_FINGER_DOWN, 3, Center(Stick));
+    Finger(SDL_EVENT_FINGER_MOTION, 3, {520, 620});
+    assert(Poll().lx > 8000);
+    Tap(Center(Swap));
+    now += 64;
+    p = Poll();
+    assert(!p.lx && !p.ly && p.analog[7] == 255 && p.analog[0] == 255 && gas_locked());
+    Finger(SDL_EVENT_FINGER_UP, 3, {520, 620});
+    Finger(SDL_EVENT_FINGER_DOWN, 3, Center(Left));
+    assert(Poll().lx == -32767 && Poll().analog[7] == 255);
     Finger(SDL_EVENT_FINGER_DOWN, 2, Center(Brake));
     assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);  // Brake temporarily overrides Gas
+    Tap(Center(Swap));
     now += 350;
-    assert(Poll().analog[6] == 255 && Poll().analog[7] == 0);
+    p = Poll();
+    assert(!p.lx && p.analog[6] == 255 && !p.analog[7] && gas_locked());
+    Finger(SDL_EVENT_FINGER_UP, 3, Center(Left));
     Finger(SDL_EVENT_FINGER_UP, 2, Center(Brake));
     now += 64;
     assert(Poll().analog[7] == 255);  // Releasing Brake resumes Auto-Gas (NOT cancelled)
     Tap({ag.cx, ag.cy});
     now += 64;
-    assert(Poll().analog[7] == 0);    // Tapping the arrows cancels Auto-Gas
+    assert(!Poll().analog[7] && !gas_locked());
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Gas));
     Finger(SDL_EVENT_FINGER_MOTION, 1, {ag.cx, ag.cy});
     Finger(SDL_EVENT_FINGER_UP, 1, {ag.cx, ag.cy});
@@ -569,9 +585,19 @@ int main(int argc, char** argv) {
     Finger(SDL_EVENT_FINGER_DOWN, 1, Center(Left));
     assert(Poll().lx == -32767);
     ClearAllInputs();
+    const auto check_button_label = [&] {
+        const auto editor = Frame();
+        const auto& b = toolbar.tools[Hide];
+        const auto glyphs = std::count_if(editor.begin(), editor.end(), [&](const Quad& q) {
+            return q.mode == 0 && q.x0 >= b.x && q.x1 <= b.x + b.w && q.y0 >= b.y && q.y1 <= b.y + b.h;
+        });
+        assert(glyphs == 10);  // HIDE BUTTON and SHOW BUTTON both fit without clipping.
+    };
     Tap(Center(Settings));
     Tap(Center(Camera));
+    check_button_label();
     ToolTap(Hide);
+    check_button_label();
     Tap(Center(Drift));
     ToolTap(Hide);
     ToolTap(Save);

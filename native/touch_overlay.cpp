@@ -100,7 +100,7 @@ void Editor(const View& v, std::vector<Quad>& out) {
     const auto& layout = v.layout;
     const bool selected = v.selected != Count;
     const bool optional = selected && buttons[v.selected].optional;
-    const char* hide = optional ? (layout.places[v.selected].hidden ? "SHOW CTRL" : "HIDE CTRL") :
+    const char* hide = optional ? (layout.places[v.selected].hidden ? "SHOW BUTTON" : "HIDE BUTTON") :
                                   (layout.hidden ? "SHOW ALL" : "HIDE ALL");
     const char* labels[ToolCount] = {
         "-", "+", layout.snap ? "SNAP ON" : "SNAP OFF", hide,

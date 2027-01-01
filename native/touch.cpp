@@ -180,9 +180,16 @@ void Close(bool save) {
 }
 
 void SwapMode() {
-    auto& analog = view.mode == TouchMode::Driving ? view.layout.analog : view.layout.menu_analog;
+    const bool driving = view.mode == TouchMode::Driving;
+    auto& analog = driving ? view.layout.analog : view.layout.menu_analog;
     analog = !analog;
-    Clear();
+    if (driving) {
+        // Release the old steering gesture without dropping Auto-Gas or a held brake.
+        std::erase_if(fingers, [](const Finger& f) { return f.button == Stick || f.arrow_slide; });
+        view.stick = {};
+    } else {
+        Clear();
+    }
     if (!view.editing && !SaveLayout()) Open();
 }
 
