@@ -2,7 +2,9 @@
 // takes at call time (state changes, resource headers, indices, rects) and goes on; vertex, texture and surface memory
 // are read when the draw runs, as the console's GPU reads them after the call returns. The XDK's fences, busy checks
 // and locks wait for that.
+#if defined(__aarch64__)
 #include <arm_neon.h>
+#endif
 #include <pthread.h>
 #include <sys/resource.h>
 
@@ -54,8 +56,6 @@ namespace {
 // commands handed over at once: larger batch halves mutex/CV wakeups during heavy city frames
 constexpr uint32_t kBatchCommands = 128;
 
-// resource headers the render thread reads: common, data, lock, format, size
-constexpr uint32_t kHeaderBytes = 20;
 constexpr uint32_t kHeaderSlot = 32;
 constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a copy is renewed after half a ring
 
@@ -124,22 +124,19 @@ std::vector<Range> StateRanges() {
 }
 
 // equal bytes, 16 at a time: most of the state is compared on every draw
-bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
+inline bool Same(const uint8_t* a, const uint8_t* b, size_t n) {
+#if defined(__aarch64__)
     size_t i = 0;
     uint8x16_t diff = vdupq_n_u8(0);
     for (; i + 16 <= n; i += 16) diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
     if (vmaxvq_u8(diff)) return false;
     return i == n || !std::memcmp(a + i, b + i, n - i);
+#else
+    return std::memcmp(a, b, n) == 0;
+#endif
 }
 
 constexpr size_t kPiece = 64;  // bytes compared and sent at once
-
-// equal 64 byte pieces, the scan over the state on every draw
-bool SamePiece(const uint8_t* a, const uint8_t* b) {
-    uint8x16_t diff = vdupq_n_u8(0);
-    for (size_t i = 0; i < kPiece; i += 16) diff = vorrq_u8(diff, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
-    return vmaxvq_u8(diff) == 0;
-}
 
 using Clock = std::chrono::steady_clock;
 uint64_t Ns(Clock::time_point t) {
@@ -375,18 +372,18 @@ private:
 
     // A header as it is now. The console's push buffer takes a texture's format and address, and a surface's or vertex
     // buffer's address, when they are set; the title points the same header elsewhere before the GPU gets there.
-    HeaderInfo ReadHeader(uint32_t header) {
-        if (!header) return {};
-        if (!ring_) return {header, ResourceData(header)};
-        // vertex buffer, index buffer and palette headers are 12 bytes: reading 20 can run off the end of the heap
-        const uint32_t w0 = kernel::R32(header);
-        const uint32_t type = w0 & 0x70000;  // 0 vertex, 0x10000 index, 0x30000 palette
-        const uint32_t wc = (type < 0x20000 || type == 0x30000) ? 3u : 5u;
+    HeaderInfo ReadHeader(uint32_t header, ResourceKind kind = ResourceKind::Pixels) {
+        uint32_t w0;
+        if (!ReadResourceCommon(header, kind, w0)) return {};
         const uint32_t w1 = kernel::R32(header + 4u);
+        if (kind == ResourceKind::Palette &&
+            !game::safe_mem::CanAccess(mem::VirtualFromPhysical(w1), PaletteBytes(w0))) return {};
+        if (!ring_) return {header, ResourceData(header)};
+        const uint32_t wc = kind == ResourceKind::Pixels ? 5u : 3u;
         const uint32_t w2 = kernel::R32(header + 8u);
         const uint32_t w3 = (wc == 5u) ? kernel::R32(header + 12u) : 0u;
         const uint32_t w4 = (wc == 5u) ? kernel::R32(header + 16u) : 0u;
-        const bool is_surface = (type == 0x50000);
+        const bool is_surface = (w0 & kTypeMask) == kTypeSurface;
         Recent<HeaderCopy>& r = recent_headers_[(header >> 3) & 63];
         HeaderCopy& c = r.key == header ? *r.value : headers_[header];
         r = {header, &c};
@@ -400,7 +397,7 @@ private:
             c.words[2] = w2;
             c.words[3] = w3;
             c.words[4] = w4;
-            c.at = Scratch(c.words, kHeaderBytes);
+            c.at = Scratch(c.words, sizeof(c.words));
             c.made = ring_pos_;
             if (!is_surface) c.data_va = mem::VirtualFromPhysical(w1);
         }
@@ -429,7 +426,7 @@ private:
         size_t off = r.off;
         size_t end = r.off + r.len;
         for (; off + kPiece <= end; off += kPiece) {
-            if (!SamePiece(sent + off, now + off)) Delta(sent + off, now + off, kPiece);
+            if (!Same(sent + off, now + off, kPiece)) Delta(sent + off, now + off, kPiece);
         }
         if (off < end) Delta(sent + off, now + off, end - off);
     }
@@ -491,7 +488,10 @@ private:
         bool pal_changed = false;
         std::array<uint32_t, 4> palettes;
         for (size_t i = 0; i < 4; i++) {
-            const HeaderInfo hi = s.palettes[i] ? ReadHeader(s.palettes[i]) : HeaderInfo{};
+            // Non-indexed textures leave the previous palette bound but never sample it.
+            const bool uses_palette = s.palettes[i] && textures[i] &&
+                                      ((kernel::R32(textures[i] + 12) >> 8) & 0xFF) == kFmtP8;
+            const HeaderInfo hi = uses_palette ? ReadHeader(s.palettes[i], ResourceKind::Palette) : HeaderInfo{};
             palettes[i] = hi.at;
             last_pal_data_[i] = hi.data_va;
             if (hi.at != sent_.palettes[i]) pal_changed = true;
@@ -515,10 +515,10 @@ private:
                 if (prev.vb != 0u || st.stride != prev.stride) streams_changed = true;
                 continue;
             }
-            const HeaderInfo hi = ReadHeader(st.vb);
+            const HeaderInfo hi = ReadHeader(st.vb, ResourceKind::VertexBuffer);
             stream_ats[i] = hi.at;
             last_vb_data_[i] = hi.data_va;
-            active_streams |= uint16_t(1u << i);
+            if (hi.at) active_streams |= uint16_t(1u << i);
             if (hi.at != prev.vb || st.stride != prev.stride) {
                 streams_changed = true;
             }

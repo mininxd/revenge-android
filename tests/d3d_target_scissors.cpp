@@ -7,8 +7,10 @@
 #include <vector>
 
 #include "common/options.h"
+#include "d3d/resource.h"
 #include "game/object_logger.h"
 #include "gpu/backend.h"
+#include "gpu/texture.h"
 #include "surface_sync.h"
 #include "x86_recomp_shared.h"
 #include "xdk/d3d8.h"
@@ -113,4 +115,64 @@ int main() {
     assert(draws[4].scissor_count == 1);
     assert(draws[5].rt.data == kernel::R32(back + 4) && !draws[5].scissor_count);
     std::puts("PASS: fast switch retains the effect scissor; the garage composite uses the full back buffer");
+
+    auto state = d3d::State();
+    const uint32_t tex = mem::AllocSystem(20);
+    kernel::W32(tex, 0x40001);
+    kernel::W32(tex + 4, 0x120000);
+    kernel::W32(tex + 12, 0x4410B21);  // 16x16 P8
+    const uint32_t pal = mem::AllocSystem(24);
+    kernel::W32(pal, 0x30001);
+    kernel::W32(pal + 4, 0x130000);
+    call(GUEST(D3DDevice_SetPalette), {0, pal});
+    assert(kernel::R32(pal) == 0xB0001);
+    state.palettes = d3d::State().palettes;
+    state.textures[0] = tex;
+    queue->Draw(state, 8, 0, 4, nullptr);
+
+    // Angel Valley: the old stage-0 palette now contains track data that looks like a surface.
+    constexpr uint32_t bogus = 0x55FFAA00;
+    assert(!mem::IsCommitted(bogus));
+    kernel::W32(pal, 0xD0001);
+    kernel::W32(pal + 20, bogus);
+    queue->Draw(state, 8, 0, 4, nullptr);
+    call(GUEST(D3DDevice_SetPalette), {0, 0});
+    assert(kernel::R32(pal) == 0xD0001);
+    call(GUEST(D3DDevice_SetPalette), {0, pal});
+    assert(!d3d::State().palettes[0] && kernel::R32(pal) == 0xD0001);
+    queue->Flush();
+    assert(draws[6].palettes[0] && kernel::R32(draws[6].palettes[0] + 4) == 0x130000);
+    assert(!draws[7].palettes[0]);
+    assert(gpu::ResourceData(pal) == mem::VirtualFromPhysical(0x130000));
+    assert(!gpu::ResourceData(bogus));
+
+    constexpr uint32_t end = 0x12345000;
+    if (!mem::Commit(end - mem::kPage, mem::kPage) || mem::IsCommitted(end)) return 1;
+    const uint32_t short_pal = end - 12;
+    kernel::W32(short_pal, 0xC0030001);
+    kernel::W32(short_pal + 4, 0x140000);
+    state.palettes[0] = short_pal;
+    queue->Draw(state, 8, 0, 4, nullptr);
+    kernel::W32(tex + 12, 0x4410621);  // Direct colour doesn't use the bound palette.
+    queue->Draw(state, 8, 0, 4, nullptr);
+    kernel::W32(tex + 12, 0x4410B21);
+    kernel::W32(short_pal + 4, bogus);
+    queue->Draw(state, 8, 0, 4, nullptr);
+    state.palettes[0] = bogus;
+    queue->Draw(state, 8, 0, 4, nullptr);
+    queue->Flush();
+    assert(draws[8].palettes[0] && kernel::R32(draws[8].palettes[0] + 4) == 0x140000);
+    for (int i : {9, 10, 11}) assert(!draws[i].palettes[0]);
+    gpu::TextureDesc desc;
+    assert(!gpu::Describe(end - 4, desc));
+    kernel::W32(end - 20, 0x50001);
+    kernel::W32(end - 16, 0x150000);
+    assert(gpu::ResourceData(end - 20) == mem::VirtualFromPhysical(0x150000));
+    kernel::W32(scene + 20, short_pal);
+    assert(gpu::ResourceOwner(scene) == scene);
+    kernel::W32(scene + 20, tex);
+    assert(gpu::ResourceData(scene) == mem::VirtualFromPhysical(0x120000));
+    kernel::W32(tex + 4, 0x160000);
+    assert(gpu::ResourceData(scene) == mem::VirtualFromPhysical(0x160000));
+    std::puts("PASS: stale palettes are ignored, short headers stay in bounds and surface owners follow texture data");
 }

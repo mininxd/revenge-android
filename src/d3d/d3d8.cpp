@@ -92,16 +92,16 @@ constexpr uint32_t kResData = 4;
 constexpr uint32_t kResLock = 8;
 constexpr uint32_t kContainerFormat = 12;
 constexpr uint32_t kContainerSize = 16;
-constexpr uint32_t kSurfaceParent = 0x14;
+using gpu::kSurfaceParent;
+using gpu::kTypeMask;
+using gpu::kTypeSurface;
+using gpu::ResourceKind;
 constexpr uint32_t kSurfaceBytes = 24;
-constexpr uint32_t kHeaderBytes = 20;  // a header without the surface parent
 
 // Common: the device's references in bits 19 to 22, the type in bits 16 to 18
 constexpr uint32_t kInternalRefs = 0x780000;
 constexpr uint32_t kTitleRefs = 0xFFFF;  // the title's references
 constexpr uint32_t kInternalRef = 0x80000;
-constexpr uint32_t kTypeMask = 0x70000;
-constexpr uint32_t kTypeSurface = 0x50000;
 
 constexpr uint32_t kVsConstants = 192;  // hardware vertex constant registers
 constexpr uint32_t kPsConstants = 16;
@@ -133,22 +133,25 @@ uint32_t Dev(uint32_t off) { return R32(kDevice + off); }
 void SetDev(uint32_t off, uint32_t v) { W32(kDevice + off, v); }
 
 // The first device reference to a surface retains its parent independently of public AddRef.
-void AddRef(X86Context& ctx, uint32_t res) {
-    (void)ctx;
-    if (!res) return;
-    uint32_t common = R32(res + kResCommon);
+uint32_t AddRef(uint32_t res, ResourceKind kind) {
+    uint32_t common;
+    if (!gpu::ReadResourceCommon(res, kind, common)) return 0;
     if (!(common & kInternalRefs) && (common & kTypeMask) == kTypeSurface) {
-        if (uint32_t parent = R32(res + kSurfaceParent)) W32(parent, R32(parent) + kInternalRef);
+        uint32_t parent;
+        if (!gpu::ReadSurfaceParent(res, parent)) return 0;
+        if (parent) W32(parent, R32(parent) + kInternalRef);
     }
     W32(res, common + kInternalRef);
     game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dAddFast);
+    return res;
 }
-void Release(X86Context& ctx, uint32_t res) {
-    if (!res) return;
-    uint32_t common = R32(res + kResCommon);
+void Release(X86Context& ctx, uint32_t res, ResourceKind kind) {
+    uint32_t common;
+    if (!gpu::ReadResourceCommon(res, kind, common)) return;
     if ((common & kInternalRefs) == 0u) {
         game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dRelZeroGuard);
         game::objlog::LogRenderAudit(false, "D3D_REL_ZERO", res, "res=0x%08X common=0x%08X", res, common);
+        return;
     }
     // Fast path when internal refcount stays > 0, or drops to 0 on a non-surface still held by title refs.
     // Use > kInternalRef so an already-zero internal refcount never underflows into type/flag bits.
@@ -158,6 +161,10 @@ void Release(X86Context& ctx, uint32_t res) {
         game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dRelFast);
         return;
     }
+    // The guest's last-reference path follows Parent before freeing the surface.
+    uint32_t parent = 0;
+    if ((common & kTypeMask) == kTypeSurface &&
+        (!gpu::ReadSurfaceParent(res, parent) || (parent && !(R32(parent) & kInternalRefs)))) return;
     game::objlog::BumpRenderStat(game::objlog::RenderStat::D3dRelSlow);
 #if HAS_D3D_InternalRelease
     GUEST_CALL(D3D_InternalRelease, ctx, {res});
@@ -168,9 +175,7 @@ void Release(X86Context& ctx, uint32_t res) {
         bool unheld = !(R32(r) & (kInternalRefs | kTitleRefs));
         if (unheld) LOG_FIRST(8, "d3d: resource %08X is not freed, the image has no D3D_InternalRelease", r);
     };
-    if ((common & kTypeMask) == kTypeSurface) {
-        if (uint32_t parent = R32(res + kSurfaceParent)) drop(parent);
-    }
+    if (parent) drop(parent);
     drop(res);
 #endif
 }
@@ -194,8 +199,9 @@ uint32_t ScratchPush(uint32_t bytes = 0) {
 
 gpu::Surface SurfaceOf(uint32_t header) {
     gpu::Surface s;
-    s.header = header;
-    if (header) {
+    uint32_t common;
+    if (gpu::ReadResourceCommon(header, ResourceKind::Pixels, common)) {
+        s.header = header;
         s.data = R32(header + kResData);
         s.format = R32(header + kContainerFormat);
         s.size = R32(header + kContainerSize);
@@ -534,7 +540,7 @@ void LockPixels(X86Context& ctx, uint32_t res, uint32_t data, uint32_t flags) {
     if (!(flags & kLockReadOnly)) {
         gpu::MarkDataDirty(data);
         const uint32_t owner_data = gpu::ResourceData(res);
-        if (owner_data != data) gpu::MarkDataDirty(owner_data);
+        if (owner_data && owner_data != data) gpu::MarkDataDirty(owner_data);
     }
 }
 }  // namespace
@@ -643,12 +649,12 @@ void BindTargets(X86Context& ctx, uint32_t rt, uint32_t zs) {
     uint32_t old_rt = Dev(kDevRenderTarget);
     uint32_t old_zs = Dev(kDevDepth);
     if (!rt) rt = old_rt;
-    AddRef(ctx, rt);
-    AddRef(ctx, zs);
+    rt = AddRef(rt, ResourceKind::Pixels);
+    zs = AddRef(zs, ResourceKind::Pixels);
     SetDev(kDevRenderTarget, rt);
     SetDev(kDevDepth, zs);
-    Release(ctx, old_rt);
-    Release(ctx, old_zs);
+    Release(ctx, old_rt, ResourceKind::Pixels);
+    Release(ctx, old_zs, ResourceKind::Pixels);
     g_state.rt = SurfaceOf(rt);
     g_state.zs = SurfaceOf(zs);
     game::rt_tracker::RecordActiveTargets(g_state);
@@ -1045,9 +1051,9 @@ HLE_STDCALL(D3DDevice_SetTexture, 2) {
     uint32_t old = Dev(kDevTextures + stage * 4);
     // bound again: the AddRef and Release would cancel out
     bool same = tex == old;
-    if (!same) AddRef(ctx, tex);
+    if (!same) tex = AddRef(tex, ResourceKind::Pixels);
     SetDev(kDevTextures + stage * 4, tex);
-    if (!same) Release(ctx, old);
+    if (!same) Release(ctx, old, ResourceKind::Pixels);
     g_state.textures[stage] = tex;
     W32(kDirtyFlags, R32(kDirtyFlags) | XDK_DirtyFlags_Texture);
     return 0;
@@ -1058,11 +1064,10 @@ HLE_STDCALL(D3DDevice_SetPalette, 2) {
     XDK_REQUIRE("d3d", XDK_KEY(CDevice_Palettes));
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t stage = a[0] & 3;
-    uint32_t pal = a[1];
     uint32_t old = Dev(kDevPalettes + stage * 4);
-    AddRef(ctx, pal);
+    const uint32_t pal = AddRef(a[1], ResourceKind::Palette);
     SetDev(kDevPalettes + stage * 4, pal);
-    Release(ctx, old);
+    Release(ctx, old, ResourceKind::Palette);
     g_state.palettes[stage] = pal;
     return 0;
 }
@@ -1076,8 +1081,15 @@ HLE_FASTCALL(D3DDevice_SwitchTexture, 1) {
     uint32_t stage = (((a[0] & 0x1FFC) - 0x1B00) >> 6) & 3;
     uint32_t cur = g_state.textures[stage];
     uint32_t& h = headers[stage];
-    if (!h) h = mem::AllocSystem(kHeaderBytes);
-    if (cur && cur != h) std::memcpy(HostPtr(h), HostPtr(cur), kHeaderBytes);
+    if (!h) h = mem::AllocSystem(gpu::kPixelHeaderBytes);
+    if (!h) return 0;
+    if (cur != h) {
+        uint32_t common;
+        const bool valid = gpu::ReadResourceCommon(cur, ResourceKind::Pixels, common);
+        W32(h + kResCommon, gpu::kTypeTexture | 1u);
+        W32(h + kResLock, 0);
+        W32(h + kContainerSize, valid ? R32(cur + kContainerSize) : 0);
+    }
     W32(h + kResData, a[1]);
     W32(h + kContainerFormat, a[2]);
     g_state.textures[stage] = h;
@@ -1092,10 +1104,10 @@ HLE_STDCALL(D3DDevice_SetStreamSource, 3) {
     uint32_t stream = kStreams + n * kStreamSize;
     uint32_t old = R32(stream + XDK_Stream_Buffer);
     bool same = vb == old;
-    if (!same) AddRef(ctx, vb);
+    if (!same) vb = AddRef(vb, ResourceKind::VertexBuffer);
     W32(stream + XDK_Stream_Stride, stride);
     W32(stream + XDK_Stream_Buffer, vb);
-    if (!same) Release(ctx, old);
+    if (!same) Release(ctx, old, ResourceKind::VertexBuffer);
     g_state.streams[n] = {vb, stride};
     return 0;
 }
@@ -1106,11 +1118,11 @@ HLE_STDCALL(D3DDevice_SetIndices, 2) {
     uint32_t ib = a[0];
     uint32_t old = Dev(kDevIndexBuffer);
     bool same = ib == old;
-    if (!same) AddRef(ctx, ib);
+    if (!same) ib = AddRef(ib, ResourceKind::IndexBuffer);
     W32(kIndexData, ib ? R32(ib + kResData) : 0);
     SetDev(kDevIndexBuffer, ib);
     SetDev(kDevBaseVertex, a[1]);
-    if (!same) Release(ctx, old);
+    if (!same) Release(ctx, old, ResourceKind::IndexBuffer);
     g_state.index_buffer = ib;
     g_state.index_data = ib ? R32(ib + kResData) : 0;
     g_state.base_vertex = a[1];
@@ -1390,8 +1402,8 @@ uint32_t g_up_fence[2] = {};
 uint32_t UpVertices(const void* src, uint32_t bytes) {
     if (!g_up_ring) {
         g_up_ring = mem::AllocContiguous(kUpRing, 0, 0xFFFFFFFF, 0x1000);
-        g_up_header = mem::AllocSystem(kHeaderBytes);
-        std::memset(HostPtr(g_up_header), 0, kHeaderBytes);
+        g_up_header = mem::AllocSystem(gpu::kResourceBytes);
+        std::memset(HostPtr(g_up_header), 0, gpu::kResourceBytes);
         W32(g_up_header + kResCommon, 1);  // a vertex buffer, one reference
         auto& tel = game::Telemetry();
         tel.up_ring_va.store(g_up_ring, std::memory_order_release);

@@ -40,6 +40,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "d3d/gpu_frame.h"
+#include "d3d/resource.h"
 #include "game/guest_mem_safe.h"
 #include "game/city_detail.h"
 #include "game/object_logger.h"
@@ -1639,12 +1640,14 @@ struct StagePalette {
 };
 
 void ReadStagePalette(const State& s, int stage, const TextureDesc& d, StagePalette& palette) {
-    constexpr uint32_t kFmtP8 = 0x0B, kPaletteCommon = 0, kPaletteData = 4, kPaletteSizeShift = 30;
-    if (d.format != kFmtP8 || !s.palettes[size_t(stage)]) return;
-    uint32_t header = s.palettes[size_t(stage)];
-    palette.va = mem::VirtualFromPhysical(kernel::R32(header + kPaletteData));
-    uint32_t size_code = kernel::R32(header + kPaletteCommon) >> kPaletteSizeShift;
-    size_t bytes = (std::size(palette.colours) >> size_code) * sizeof(uint32_t);
+    if (d.format != kFmtP8) return;
+    const uint32_t header = s.palettes[size_t(stage)];
+    uint32_t common;
+    if (!ReadResourceCommon(header, ResourceKind::Palette, common)) return;
+    const uint32_t va = mem::VirtualFromPhysical(kernel::R32(header + 4));
+    const uint32_t bytes = PaletteBytes(common);
+    if (!game::safe_mem::CanAccess(va, bytes)) return;
+    palette.va = va;
     std::memcpy(palette.colours, kernel::HostPtr(palette.va), bytes);
     palette.hash = Hash(palette.colours, sizeof(palette.colours));
 }

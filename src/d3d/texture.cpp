@@ -283,10 +283,8 @@ const FormatInfo& Format(uint32_t f) {
 
 bool Describe(uint32_t header, TextureDesc& d) {
     using namespace kernel;
-    if (!header) return false;
-    uint32_t common = R32(header);
-    uint32_t type = common & 0x70000;  // 0x40000 texture, 0x50000 surface
-    if (type != 0x40000 && type != 0x50000) return false;
+    uint32_t common;
+    if (!ReadResourceCommon(header, ResourceKind::Pixels, common)) return false;
     // D3DPixelContainer: Common, Data, Lock, Format, Size
     uint32_t fmt = R32(header + 12), size = R32(header + 16);
     d.data = mem::VirtualFromPhysical(R32(header + 4));
@@ -448,7 +446,7 @@ void SurfaceSize(const Surface& s, uint32_t& w, uint32_t& h) {
 }
 
 void MarkDirty(uint32_t res) {
-    if (res) MarkDataDirty(mem::VirtualFromPhysical(kernel::R32(res + 4)));
+    if (game::safe_mem::CanAccess(res, kResourceBytes)) MarkDataDirty(mem::VirtualFromPhysical(kernel::R32(res + 4)));
 }
 
 void MarkDataDirty(uint32_t data) {

@@ -60,6 +60,7 @@ jobs:
           SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_compositor_layout.sh
           SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_loading_layout.sh
           SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_crash_prompt.sh
+          SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_d3d_target_scissors.sh
 
       - name: Install Android SDK Packages
         run: |
