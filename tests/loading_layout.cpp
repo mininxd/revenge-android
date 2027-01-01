@@ -134,20 +134,31 @@ int main() {
     for (const auto size : {std::array<uint32_t, 3>{900, 600, 3}, {1280, 720, 4}, {640, 480, 2}}) {
         Movie movie(size[0], size[1], size[2]);
         for (uint32_t i = 0; i < size[2]; ++i) assert(IsLoadingBackdropShape(movie.shapes[i]));
-        assert(!IsLoadingBackdropShape(movie.foreground));
+        // Every shape in the movie shares one transform so foreground artwork
+        // cannot drift away from the tiled backdrop.
+        assert(IsLoadingBackdropShape(movie.foreground));
     }
-    { Movie m(900, 600, 3, 10); assert(!IsLoadingBackdropShape(m.shapes[0])); }
+    {
+        // Foreground shapes need not use the backdrop tiles' fill layout.
+        Movie movie(900, 600, 3);
+        const uint32_t fill = movie.U(movie.U(movie.foreground + 24));
+        movie.U(fill + 4, 0);
+        assert(IsLoadingBackdropShape(movie.foreground));
+    }
+    { Movie m(900, 600, 3, 10);
+      assert(!IsLoadingBackdropShape(m.shapes[0])); assert(!IsLoadingBackdropShape(m.foreground)); }
     { Movie m; m.U(m.fills[0] + 4, 2); assert(!IsLoadingBackdropShape(m.shapes[0])); }
     { Movie m; m.F(m.positions[0] + 4, 1); assert(!IsLoadingBackdropShape(m.shapes[0])); }
     { Movie m; m.U(m.shapes[0] + 4, 0x09876543); assert(!IsLoadingBackdropShape(m.shapes[0])); }
     { Movie m; m.U(m.root + 24, 0xFFFFFFFC); assert(!IsLoadingBackdropShape(m.shapes[0])); }
     { Movie m; m.F(m.placements[0] + 20, .2f); assert(!IsLoadingBackdropShape(m.shapes[0])); }
-    { Movie m; m.ReuseFirst(); assert(!IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
-    { Movie m; m.ReuseFirst(true); assert(!IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
-    { Movie m; m.ReuseFirst(false, true); assert(!IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
-    { Movie m; m.Animate(); for (uint32_t i = 0; i < 3; ++i) assert(IsLoadingBackdropShape(m.shapes[i])); }
-    { Movie m; m.ReuseAtDepth(true); assert(!IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
-    { Movie m; m.ReuseAtDepth(false); assert(!IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
+    { Movie m; m.ReuseFirst(); assert(IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
+    { Movie m; m.ReuseFirst(true); assert(IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
+    { Movie m; m.ReuseFirst(false, true); assert(IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
+    { Movie m; m.Animate(); for (uint32_t i = 0; i < 3; ++i) assert(IsLoadingBackdropShape(m.shapes[i]));
+      assert(IsLoadingBackdropShape(m.foreground)); }
+    { Movie m; m.ReuseAtDepth(true); assert(IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
+    { Movie m; m.ReuseAtDepth(false); assert(IsLoadingBackdropShape(m.shapes[0])); assert(IsLoadingBackdropShape(m.shapes[1])); }
     {
         Movie m; const auto frames = m.U(m.group + 12);
         m.U(frames + 16, 1); m.U(frames + 20, 0xFFFFFFFC);
@@ -167,7 +178,8 @@ int main() {
     }
     {
         Movie m; assert(IsLoadingBackdropShape(m.shapes[0]));
-        m.ReuseFirst(); assert(!IsLoadingBackdropShape(m.shapes[0]));
+        m.ReuseFirst(); assert(IsLoadingBackdropShape(m.shapes[0]));
+        assert(IsLoadingBackdropShape(m.foreground));
     }
     assert(!IsLoadingBackdropShape(0)); assert(!IsLoadingBackdropShape(0xFFFFFFF0));
 
@@ -183,9 +195,22 @@ int main() {
     assert(submitted == (std::vector<bool>{false, true}));
     assert(pending.empty() && flushes == 2 && immediate == 2 && !LoadingBackdrop());
     observed.clear(); submitted.clear();
+    pending = {false}; X86_MEM32(kVertices) = 1;
     ctx.ecx = movie.foreground; ctx.esp = kStack;
+    X86_MEM32(kStack + 4) = 0x1234; X86_MEM32(kStack + 8) = 0x5678; X86_MEM32(kStack + 12) = 0;
     sub_00269FAC(ctx, base);
+    assert(ctx.esp == kStack + 16 && ctx.eax == 0xAABBCCDD && ctx.xmm[0].f[0] == 42);
+    assert(observed == std::vector<bool>{true});
+    assert(submitted == (std::vector<bool>{false, true}));
+    assert(pending.empty() && flushes == 4 && immediate == 4 && !LoadingBackdrop());
+    // A sibling image from a movie without a tiled backdrop keeps ordinary UI mapping.
+    Movie plain(900, 600, 3, 10);
+    observed.clear(); submitted.clear(); pending = {false}; X86_MEM32(kVertices) = 1;
+    ctx.ecx = plain.foreground; ctx.esp = kStack;
+    X86_MEM32(kStack + 4) = 0x1234; X86_MEM32(kStack + 8) = 0x5678; X86_MEM32(kStack + 12) = 0;
+    sub_00269FAC(ctx, base);
+    assert(ctx.esp == kStack + 16 && ctx.eax == 0xAABBCCDD && ctx.xmm[0].f[0] == 42);
     assert(observed == std::vector<bool>{false});
-    assert(submitted.empty() && flushes == 2 && immediate == 2 && !LoadingBackdrop());
-    std::puts("PASS: APT image geometry and placement identify tiled backgrounds without asset identifiers");
+    assert(submitted.empty() && flushes == 4 && immediate == 4 && !LoadingBackdrop());
+    std::puts("PASS: APT image geometry identifies coherent loading movie backgrounds without asset identifiers");
 }

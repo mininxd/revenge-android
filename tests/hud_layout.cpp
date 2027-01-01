@@ -130,6 +130,13 @@ static void Reset() {
     X86_MEMF32(kTransform + 0x2Cu) = 1.f;
     for (uint32_t i = 0; i < 4; ++i) X86_MEMF32(kTransform + 0x30u + i * 4u) = 1.f;
     X86_MEM32(kUiViewportWidth) = 640;
+    X86_MEM32(0x549178u) = 0x516408u;
+    X86_MEM32(0x5491C0u) = 5u;
+    X86_MEM32(0x549184u) = 0xFFFFFFFFu;
+    X86_MEM32(0x483D1Cu) = 2u;
+    X86_MEM32(0x483D20u) = 0x55u;
+    X86_MEM32(0x483D24u) = 0x55u;
+    X86_MEM8(0x5D7A86u) = 0;
 }
 
 static void Node(uint32_t index, float x, float width, uint32_t renderer = 0x78D80u) {
@@ -200,6 +207,38 @@ static void CheckScopeAndOriginalSizes() {
     assert(Near(observed[0].x, -60.f));
 }
 
+static void CheckFrontendStatesKeepComponentLayout() {
+    // Menus, loading, pause and results share the generic component renderer.
+    // Their components must stay inside the centered menu backdrop.
+    struct Case { uint32_t state, phase, pending; uint32_t paused; uint8_t menu; };
+    const Case cases[] = {
+        {0x5163D8u, 5u, 0x55u, 0xFFFFFFFFu, 0},
+        {0x516408u, 5u, 0x19u, 0xFFFFFFFFu, 0},
+        {0x516408u, 5u, 0x53u, 0xFFFFFFFFu, 0},
+        {0x516408u, 5u, 0x55u, 0u, 0},
+        {0x516408u, 5u, 0x55u, 0xFFFFFFFFu, 1},
+        {0u, 5u, 0x55u, 0xFFFFFFFFu, 0},
+        {0x516408u, 7u, 0x55u, 0xFFFFFFFFu, 0},
+    };
+    uint8_t* base = memory.data();
+    (void)base;
+    for (const auto& c : cases) {
+        Reset();
+        X86_MEM32(0x549178u) = c.state;
+        X86_MEM32(0x5491C0u) = c.phase;
+        X86_MEM32(0x549184u) = c.paused;
+        X86_MEM32(0x483D20u) = c.pending;
+        X86_MEM8(0x5D7A86u) = c.menu;
+        Node(0, 20, 110);
+        Node(1, 510, 110, 0x1CC310u);
+        Render();
+        assert(observed.size() == 2);
+        assert(observed[0].x == 20.f && observed[0].anchor == 0.f);
+        assert(observed[1].x == 510.f && observed[1].anchor == 0.f);
+        assert(events.size() == 2 && events[0].anchor == 0.f && events[1].anchor == 0.f);
+    }
+}
+
 static void CheckSplitBounds() {
     Reset();
     uint8_t* base = memory.data();
@@ -254,6 +293,7 @@ static void CheckAllCallbacksAndInvalidBounds() {
 int main() {
     CheckPlacement();
     CheckScopeAndOriginalSizes();
+    CheckFrontendStatesKeepComponentLayout();
     CheckSplitBounds();
     CheckBatchBoundaries();
     CheckAllCallbacksAndInvalidBounds();

@@ -6954,8 +6954,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             game::ui_layout::IsFullscreenBackdrop(ui_screen_space, ui_main_surface, depth_free, a.vertex_count,
                                                  bounds, viewport, float(size.w), float(size.h)) &&
             UiQuadCoversViewport(a, positions, bounds, viewport);
-        // APT sibling geometry identifies illustration tiles. Each marked tile
-        // retains the same screen mapping as the complete background.
+        // APT sibling geometry identifies tiled-backdrop movies. Every shape
+        // in that movie, including foreground artwork, shares this mapping.
         fullscreen_backdrop |= game::ui_layout::LoadingBackdrop() &&
             game::ui_layout::IsBackdropViewport(viewport, float(size.w), float(size.h));
     }

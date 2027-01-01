@@ -20,7 +20,9 @@ namespace game::ui_layout {
 namespace {
 // Relocated APT movie, sprite, PlaceObject and image-fill layouts, as consumed
 // by the title's APT loader and renderer. No asset names or character IDs enter
-// classification: sibling image rectangles must form a screen-wide band.
+// classification: sibling image rectangles must form a screen-wide band. The
+// whole owning movie then shares one transform so foreground artwork cannot
+// drift away from the tiled backdrop.
 struct Matrix { float a = 1, b = 0, c = 0, d = 1, x = 0, y = 0; };
 Matrix Combine(Matrix p, Matrix q) {
     return {p.a*q.a + p.c*q.b, p.b*q.a + p.d*q.b,
@@ -33,13 +35,7 @@ bool AxisAligned(Matrix m) {
 }
 struct Entry { uint32_t character = 0, origin = 0; Matrix matrix; };
 using DisplayList = std::map<uint32_t, Entry>;
-using Instance = std::vector<uint32_t>;
-Instance ChildInstance(const Instance& parent, uint32_t depth, const Entry& child) {
-    auto instance = parent;
-    instance.push_back(depth); instance.push_back(child.character); instance.push_back(child.origin);
-    return instance;
-}
-struct Tile { uint32_t shape; Rect bounds; Instance instance; };
+struct Tile { uint32_t shape; Rect bounds; };
 
 class BackdropMovie {
 public:
@@ -53,6 +49,7 @@ public:
                  characters_ && characters_ <= 4096 && safe_mem::CanAccess(table_, characters_ * 4);
         width_ = float(width); height_ = float(height);
     }
+    bool IsValid() const { return valid_; }
     uint64_t Identity() const {
         if (!valid_) return 0;
         uint64_t identity = uint64_t(table_) << 32 | characters_;
@@ -68,23 +65,10 @@ public:
         }
         return identity;
     }
-    std::set<uint32_t> Analyze() {
-        if (!valid_) return {};
-        Walk(root_, {}, 0, {});
-        if (exhausted_ || incomplete_) return {};
-        std::set<uint32_t> shapes;
-        for (const auto& [shape, placements] : placements_) {
-            const auto found = backgrounds_.find(shape);
-            // An illustration can animate without creating another instance.
-            // Independently placed foreground copies must remain unclassified.
-            if (found != backgrounds_.end() && found->second == placements)
-                shapes.insert(shape);
-        }
-        return shapes;
-    }
-    bool Candidate(uint32_t shape) {
-        Rect bounds;
-        return valid_ && ImageRect(shape, bounds);
+    bool Analyze() {
+        if (!valid_) return false;
+        Walk(root_, {}, 0);
+        return !exhausted_ && !incomplete_ && backdrop_;
     }
 
 private:
@@ -152,12 +136,12 @@ private:
         }
         return MeshCoversViewport({points.data(), count}, {triangles.data(), ntri}, bounds, bounds);
     }
-    bool SingleImage(uint32_t character, Matrix matrix, uint32_t depth, Tile& tile, const Instance& instance) {
+    bool SingleImage(uint32_t character, Matrix matrix, uint32_t depth, Tile& tile) {
         if (depth > 12 || !Spend() || !AxisAligned(matrix) || !safe_mem::CanAccess(character, 16)) return false;
         Rect bounds;
         if (ImageRect(character, bounds)) {
             tile = {character, {bounds.x0 * matrix.a + matrix.x, bounds.y0 * matrix.d + matrix.y,
-                                bounds.x1 * matrix.a + matrix.x, bounds.y1 * matrix.d + matrix.y}, instance};
+                                bounds.x1 * matrix.a + matrix.x, bounds.y1 * matrix.d + matrix.y}};
             return Valid(tile.bounds);
         }
         if (safe_mem::Read32(character) != 5 || safe_mem::Read32(character + 4) != root_ ||
@@ -165,28 +149,10 @@ private:
         DisplayList display;
         if (!Commands(character, 0, display) || display.size() != 1) return false;
         const auto& [child_depth, child] = *display.begin();
-        return SingleImage(child.character, Combine(matrix, child.matrix), depth + 1, tile,
-                           ChildInstance(instance, child_depth, child));
-    }
-    void RecordInstances(uint32_t character, uint32_t depth, const Instance& instance) {
-        if (!Spend()) return;
-        if (!safe_mem::CanAccess(character, 16)) { incomplete_ = true; return; }
-        if (safe_mem::Read32(character) == 1) { placements_[character].insert(instance); return; }
-        if (!recorded_.insert({character, instance}).second) return;
-        const uint32_t type = safe_mem::Read32(character), frames = safe_mem::Read32(character + 8);
-        if (type != 5 && type != 9) return;
-        if (safe_mem::Read32(character + 4) != root_) { incomplete_ = true; return; }
-        if (depth > 12 || frames > 2048) { incomplete_ = true; return; }
-        DisplayList display;
-        for (uint32_t frame = 0; frame < frames; ++frame) {
-            if (exhausted_ || incomplete_) return;
-            if (!Commands(character, frame, display)) { incomplete_ = true; return; }
-            for (const auto& [child_depth, child] : display) {
-                RecordInstances(child.character, depth + 1, ChildInstance(instance, child_depth, child));
-            }
-        }
+        return SingleImage(child.character, Combine(matrix, child.matrix), depth + 1, tile);
     }
     void Band(const std::vector<Tile>& tiles) {
+        if (backdrop_) return;
         const float tolerance = std::max(1.f, width_ * .003f);
         for (const auto& seed : tiles) {
             if (!Spend()) return;
@@ -209,13 +175,13 @@ private:
                 ++connected;
             }
             if (edge >= width_ - tolerance && connected >= 2) {
-                for (size_t i = 0; i < connected; ++i)
-                    backgrounds_[band[i].shape].insert(band[i].instance);
+                backdrop_ = true;
+                return;
             }
         }
     }
-    bool Walk(uint32_t sprite, Matrix matrix, uint32_t depth, const Instance& instance) {
-        if (!AxisAligned(matrix)) { RecordInstances(sprite, depth, instance); return false; }
+    bool Walk(uint32_t sprite, Matrix matrix, uint32_t depth) {
+        if (!AxisAligned(matrix)) return false;
         if (!Spend()) return false;
         if (depth > 12 || !safe_mem::CanAccess(sprite, 16)) { incomplete_ = true; return false; }
         const uint32_t type = safe_mem::Read32(sprite), frames = safe_mem::Read32(sprite + 8);
@@ -223,7 +189,7 @@ private:
         if (safe_mem::Read32(sprite + 4) != root_ || frames > 2048) { incomplete_ = true; return false; }
         std::array<uint32_t, 7> key{sprite};
         std::memcpy(key.data() + 1, &matrix, sizeof(matrix));
-        if (!visited_.insert({key, instance}).second) return false;
+        if (!visited_.insert(key).second) return false;
         DisplayList display;
         for (uint32_t frame = 0; frame < frames; ++frame) {
             if (exhausted_ || incomplete_) return false;
@@ -232,28 +198,22 @@ private:
             std::vector<std::pair<uint32_t, Entry>> children;
             for (const auto& [child_depth, child] : display) {
                 Tile tile;
-                if (SingleImage(child.character, Combine(matrix, child.matrix), 0, tile,
-                                ChildInstance(instance, child_depth, child))) {
+                if (SingleImage(child.character, Combine(matrix, child.matrix), 0, tile))
                     tiles.push_back(tile);
-                    placements_[tile.shape].insert(tile.instance);
-                } else {
+                else
                     children.push_back({child_depth, child});
-                }
             }
             Band(tiles);
             if (exhausted_) return false;
             for (const auto& [child_depth, child] : children)
-                Walk(child.character, Combine(matrix, child.matrix), depth + 1,
-                     ChildInstance(instance, child_depth, child));
+                Walk(child.character, Combine(matrix, child.matrix), depth + 1);
         }
         return false;
     }
     uint32_t root_, table_ = 0, characters_ = 0, remaining_ = 65536;
     float width_ = 0, height_ = 0;
-    bool valid_ = false, exhausted_ = false, incomplete_ = false;
-    std::set<std::pair<std::array<uint32_t, 7>, Instance>> visited_;
-    std::set<std::pair<uint32_t, Instance>> recorded_;
-    std::map<uint32_t, std::set<Instance>> placements_, backgrounds_;
+    bool valid_ = false, exhausted_ = false, incomplete_ = false, backdrop_ = false;
+    std::set<std::array<uint32_t, 7>> visited_;
 };
 
 void DrainUi(const X86Context& caller, uint8_t* base) {
@@ -270,20 +230,21 @@ bool IsLoadingBackdropShape(uint32_t shape) {
     if (!safe_mem::CanAccess(shape, 28) || safe_mem::Read32(shape) != 1) return false;
     const uint32_t root = safe_mem::Read32(shape + 4);
     BackdropMovie movie(root);
-    if (!movie.Candidate(shape)) return false;
-    struct Cached { uint64_t identity; std::set<uint32_t> shapes; };
+    if (!movie.IsValid()) return false;
+    struct Cached { uint64_t identity; bool backdrop; };
     static thread_local uint64_t cached_frame = UINT64_MAX;
     static thread_local std::map<uint32_t, Cached> cache;
     if (cached_frame != loading_layout_frame) {
         cached_frame = loading_layout_frame;
         cache.clear();
     }
-    const uint64_t identity = movie.Identity();
     auto found = cache.find(root);
+    if (found != cache.end() && found->second.backdrop) return true;
+    const uint64_t identity = movie.Identity();
     if (found == cache.end() && cache.size() >= 16) cache.clear();
     if (found == cache.end() || found->second.identity != identity)
         found = cache.insert_or_assign(root, Cached{identity, movie.Analyze()}).first;
-    return found->second.shapes.contains(shape);
+    return found->second.backdrop;
 }
 }  // namespace game::ui_layout
 

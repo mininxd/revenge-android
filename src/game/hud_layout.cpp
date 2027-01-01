@@ -16,6 +16,32 @@ X86_EXTERN_FUNC(__imp__sub_001CEA50);
 namespace {
 constexpr uint32_t kUiVertices = 0x004EA7DCu;
 constexpr uint32_t kUiViewportWidth = 0x004EA7C4u;
+constexpr uint32_t kState = 0x00549178u;
+constexpr uint32_t kPhase = 0x005491C0u;
+constexpr uint32_t kPause = 0x00549184u;
+constexpr uint32_t kPendingScreen = 0x00483D20u;
+constexpr uint32_t kInputMenu = 0x005D7A86u;
+constexpr uint32_t kFrontend = 0x005163D8u;
+constexpr uint32_t kLoadingScreen = 0x53u;
+constexpr uint32_t kNoScreen = 0x55u;
+
+bool IsMenuScreenId(uint32_t id) {
+    return id == 0x19 || id == 0x1A || (id >= 0x1D && id <= 0x27) ||
+           (id >= 0x29 && id <= 0x2B) || id == 0x3E || (id >= 0x48 && id <= 0x4C) || id == 0x4F;
+}
+
+bool IsGameplayHudPass() {
+    using namespace game::safe_mem;
+    const uint32_t state = Read32(kState);
+    const uint32_t phase = Read32(kPhase);
+    if (!state || phase != 5u || state == kFrontend) return false;
+    const uint32_t pending = Read32(kPendingScreen, kNoScreen);
+    if (pending == kLoadingScreen) return false;
+    const bool paused = Read32(kPause, 0xFFFFFFFFu) < 4u;
+    if (paused || (pending < kNoScreen && IsMenuScreenId(pending))) return false;
+    if (Read8(kInputMenu) != 0) return false;
+    return true;
+}
 
 struct HudViewport {
     float left = 0.f, right = 0.f;
@@ -94,9 +120,10 @@ void RenderComponent(X86Context& ctx, uint8_t* base, X86Func* original) {
 }
 }  // namespace
 
-// Only the race HUD's explicit render pass may reposition shared UI callbacks.
+// The component renderer is shared by frontend menus, loading and the race
+// HUD. Only active gameplay uses edge anchoring for its side components.
 X86_FUNC(sub_0006C9A0) {
-    const Scope pass(hud_pass, true);
+    const Scope pass(hud_pass, IsGameplayHudPass());
     __imp__sub_0006C9A0(ctx, base);
 }
 
