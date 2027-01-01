@@ -24,6 +24,8 @@
 #include "d3d/resource.h"
 #include "game/object_logger.h"
 #include "game/city_detail.h"
+#include "game/draw_context.h"
+#include "game/guest_mem_safe.h"
 #include "gpu/backend.h"
 #include "gpu/texture.h"
 #include "kernel/kernel.h"
@@ -63,6 +65,8 @@ enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, F
 struct Cmd {
     Op op;
     uint8_t city_mode = 1;
+    bool frontend = false;
+    float hud_anchor = 0.f;
     uint32_t a = 0;
     uint32_t b = 0;
     uint32_t c = 0;
@@ -167,7 +171,10 @@ public:
         if (perf) t = Clock::now();
         SendState(s);
         Cmd c{Op::Draw};
+        c.hud_anchor = game::ui_layout::HudAnchor();
         c.city_mode = game::city_detail::draw_mode;
+        c.frontend = game::ui_layout::IsFrontendState(game::safe_mem::Read32(0x00549178),
+                                                    game::safe_mem::Read32(0x005491C0));
         c.a = prim;
         c.b = start;
         c.c = count;
@@ -665,6 +672,7 @@ private:
             }
             case Op::Draw: {
                     const game::city_detail::DrawScope scope(c.city_mode);
+                    const game::ui_layout::DrawContextScope context(c.frontend, c.hud_anchor);
                     inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr);
                     break;
                 }

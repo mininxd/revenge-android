@@ -36,7 +36,9 @@ jobs:
         run: bash tests/run_game_downloads.sh
 
       - name: Test display aspect ratios
-        run: sh tests/run_aspect_ratio.sh
+        run: |
+          sh tests/run_aspect_ratio.sh
+          sh tests/run_ui_layout.sh
 
       - name: Test anti-aliasing sample selection
         run: sh tests/run_anti_aliasing.sh
@@ -52,6 +54,8 @@ jobs:
           SDK="$RUNNER_TEMP/menu-sdk" SDL_DIR="$RUNNER_TEMP/menu-sdl" LUNASVG_DIR="$RUNNER_TEMP/menu-luna" sh tests/run_touch_controls.sh
           SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_frame_timing.sh
           SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_game_loop_timing.sh
+          SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_hud_layout.sh
+          SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_crash_prompt.sh
 
       - name: Install Android SDK Packages
         run: |

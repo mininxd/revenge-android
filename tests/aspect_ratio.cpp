@@ -76,6 +76,7 @@ VOut main(float4 position : POSITION) {
 }
 )");
     assert(shader.find("o.pos.x * (1 + ext.x)") != std::string::npos);
+    assert(shader.find("o.pos.y * (1 + ext.z)") != std::string::npos);
     if (argc == 2) std::ofstream(argv[1]) << shader;
     std::puts("PASS: 16:9 through 32:9 world/UI proportions, touch alignment, split-screen, and shader selection");
 }

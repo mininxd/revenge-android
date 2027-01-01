@@ -32,13 +32,14 @@ inline bool IsUiProgram(std::span<const uint32_t> program) {
     return ui_constant;
 }
 
-// ext.xy carries a draw's horizontal clip scale minus one and clip offset.
+// ext carries each axis's clip scale minus one and clip offset.
 // Zero remains the identity for world, offscreen, and full-screen effect draws.
 inline std::string UiVertexHlsl(std::string source) {
     const std::string end = "    return o;";
     const auto at = source.rfind(end);
     if (at != std::string::npos) {
-        source.insert(at, "    o.pos.x = o.pos.x * (1 + ext.x) + o.pos.w * ext.y;\n");
+        source.insert(at, "    o.pos.x = o.pos.x * (1 + ext.x) + o.pos.w * ext.y;\n"
+                          "    o.pos.y = o.pos.y * (1 + ext.z) + o.pos.w * ext.w;\n");
     }
     return source;
 }
