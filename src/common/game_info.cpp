@@ -44,7 +44,6 @@ void Load(const void* table) {
 }
 
 void Init() {
-    Opt().debug_logging = true;
     Opt().present_mode = std::min(Opt().present_mode, 6u);
     if (!audio::IsValidAudioEngine(Opt().audio_engine)) {
         Opt().audio_engine = audio::kEngineOpenSLES;

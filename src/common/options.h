@@ -20,7 +20,6 @@ struct Options {
     bool bloom = true;
     uint32_t motion_blur = 1;
     uint32_t reflections = 1;
-    bool debug_logging = true;
     bool verbose_logs = false;
     uint32_t anti_aliasing = 0;   // 0 Off, 1 FXAA, 2 MSAA 2x, 3 MSAA 4x, 4 SSAA
     uint32_t volumetric = 0;
@@ -49,6 +48,7 @@ struct Options {
 };
 
 Options& Opt();
+inline bool RenderAuditEnabled() { return Opt().display_logs == 3u; }
 const std::string& BootLanguage();
 bool HasLanguages();
 bool LanguageAvailable(const std::string& code);

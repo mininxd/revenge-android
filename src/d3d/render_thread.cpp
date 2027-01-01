@@ -435,7 +435,7 @@ private:
     void SendState(const State& s) {
         const uint8_t* now = reinterpret_cast<const uint8_t*>(&s);
         const uint32_t dirty = ConsumeStateDirty();
-        const bool audit = game::Opt().debug_logging;
+        const bool audit = game::RenderAuditEnabled();
         if (audit) {
             game::objlog::BumpRenderStat(game::objlog::RenderStat::RtSends);
             const uint8_t* sent = reinterpret_cast<const uint8_t*>(&sent_);

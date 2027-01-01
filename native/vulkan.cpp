@@ -3319,6 +3319,8 @@ private:
     uint32_t map_perf_hitches_ = 0;  // frames slower than 40 ms (below the ~30 fps vsync budget)
     double fps_ = 0;
     float ema_frame_ms_ = 16.67f;
+    float worst_frame_ms_ = 0;
+    float worst_pipeline_ms_ = 0;
     std::chrono::steady_clock::time_point last_present_t_ = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point fps_t_ = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point last_timing_log_ = fps_t_;
@@ -5490,7 +5492,12 @@ VkPipeline VulkanBackend::EnsurePipeline(const PsoKey& k, VkShaderModule vs, VkS
         if (record) ++mru_pso_hits_;
         return it->second;
     }
+    const auto start = std::chrono::steady_clock::now();
     VkPipeline pipe = CompileGraphicsPipeline(k, vs, ps);
+    if (record) {
+        const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
+        worst_pipeline_ms_ = std::max(worst_pipeline_ms_, ms);
+    }
     flush_mru_hits();
     if (pipe != VK_NULL_HANDLE) {
         std::lock_guard<std::mutex> lk(pso_cache_lock_);
@@ -7001,8 +7008,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                                      pk.programmable ? 1 : 0, s.rs[kRsPsTextureModes]);
         return;
     }
-    game::objlog::LogDrawState(s);
-    {
+    const bool audit_log = game::RenderAuditEnabled();
+    if (audit_log) {
+        game::objlog::LogDrawState(s);
         // Bounded unique 3D draw state snapshot to diagnose garage/sky rendering via app_logs.txt + unpacked .spv hashes.
         static std::unordered_set<uint64_t> s_diag_draws;
         const bool is_3d_rt = draw_rt_ && (draw_rt_->gw >= 640u || draw_rt_->gw == 128u || stages.info[0].kind == kTexCube ||
@@ -7319,7 +7327,6 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     const bool clamp_all = AnyStageWraps(s) &&
                            CachedUnitTexcoords(a, bases, presents_ + 1, static_bufs_, max_static_buf_entries_);
     const bool fixed = !a.pretransformed && !((s.vs_handle & 1) && s.vs && !s.vs->program.empty());
-    const bool audit_log = game::Opt().debug_logging;
     if (audit_log && clamp_all) {
         game::objlog::BumpRenderStat(game::objlog::RenderStat::VkClampUnitUv);
         if (!a.vertices.empty()) {
@@ -7598,7 +7605,7 @@ void VulkanBackend::ClearTarget(Target& t, const State& s, uint32_t count, const
             std::memcpy(r, rects + size_t(i) * sizeof(r), sizeof(r));
             const VkRect2D sr = ScaledRect(t, r[0], r[1], r[2], r[3]);
             add(sr);
-            if (game::Opt().debug_logging &&
+            if (game::RenderAuditEnabled() &&
                 (sr.offset.x > 0 || sr.offset.y > 0 || sr.extent.width < t.w || sr.extent.height < t.h)) {
                 game::objlog::BumpRenderStat(game::objlog::RenderStat::VkSubClears);
                 if (t.w != t.gw || t.h != t.gh) {
@@ -9126,6 +9133,7 @@ void VulkanBackend::Present(const Surface& front) {
     auto now = std::chrono::steady_clock::now();
     const float raw_frame_ms = std::chrono::duration<float, std::milli>(now - last_present_t_).count();
     last_present_t_ = now;
+    if (presents_ > 1u) worst_frame_ms_ = std::max(worst_frame_ms_, raw_frame_ms);
     if (raw_frame_ms > 0.2f && raw_frame_ms < 250.0f) {
         last_raw_frame_ms_ = raw_frame_ms;
         ema_frame_ms_ = ema_frame_ms_ * 0.85f + raw_frame_ms * 0.15f;
@@ -9138,10 +9146,13 @@ void VulkanBackend::Present(const Surface& front) {
     }
     if (now - last_timing_log_ >= std::chrono::seconds(2)) {
         last_timing_log_ = now;
-        LOGI("frame timing: fps=%.1f frame=%.2fms cap=%u display=%.1fHz maximum=%.1fHz mode=%s vsync=%d",
+        LOGI("frame timing: fps=%.1f frame=%.2fms cap=%u display=%.1fHz maximum=%.1fHz mode=%s vsync=%d "
+             "maxFrame=%.2fms maxPipelineBuild=%.2fms shaders=%zu pipelines=%zu",
              fps_, ema_frame_ms_, game::g_present_fps_cap.load(std::memory_order_relaxed),
              host::DisplayRefreshHz(), host::DisplayMaxRefreshHz(),
-             vk_perf::PresentModeLabel(present_mode_), vsync_ ? 1 : 0);
+             vk_perf::PresentModeLabel(present_mode_), vsync_ ? 1 : 0,
+             worst_frame_ms_, worst_pipeline_ms_, modules_.size(), pipelines_.size());
+        worst_frame_ms_ = worst_pipeline_ms_ = 0;
     }
     host::DisplayLogsFrame dlf{};
     dlf.fps = float(fps_);
@@ -9191,7 +9202,7 @@ void VulkanBackend::Present(const Surface& front) {
         map_perf_worst_ms_ = 0.0f;
         map_perf_hitches_ = 0;
     }
-    if (game::Opt().debug_logging) {
+    if (game::RenderAuditEnabled()) {
         game::objlog::BumpRenderStat(game::objlog::RenderStat::VkDraws, frame_draws_);
         game::objlog::BumpRenderStat(game::objlog::RenderStat::VkCulled, frame_culled_);
         game::objlog::BumpRenderStat(game::objlog::RenderStat::VkScene3dDraws, scene_3d_draws_);

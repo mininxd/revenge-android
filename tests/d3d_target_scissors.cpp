@@ -27,7 +27,10 @@ game::Options& game::Opt() {
     static Options options;
     return options;
 }
-void game::objlog::BumpRenderStat(RenderStat, uint64_t) {}
+static uint64_t audited_states = 0;
+void game::objlog::BumpRenderStat(RenderStat stat, uint64_t delta) {
+    if (stat == RenderStat::RtSends) audited_states += delta;
+}
 void game::objlog::LogRenderAudit(bool, const char* tag, uint64_t, const char*, ...) {
     std::fprintf(stderr, "Unexpected render audit: %s\n", tag);
     std::abort();
@@ -175,4 +178,15 @@ int main() {
     kernel::W32(tex + 4, 0x160000);
     assert(gpu::ResourceData(scene) == mem::VirtualFromPhysical(0x160000));
     std::puts("PASS: stale palettes are ignored, short headers stay in bounds and surface owners follow texture data");
+
+    assert(audited_states == 0);
+    for (uint32_t mode : {0u, 1u, 2u, 3u, 1u}) {
+        game::Opt().display_logs = mode;
+        const auto before = audited_states;
+        draw();
+        queue->Flush();
+        assert(audited_states == before + (mode == 3));
+        assert(draws.back().rt.data == kernel::R32(back + 4));
+    }
+    std::puts("PASS: only Debug audits every draw, including after a live mode change");
 }
