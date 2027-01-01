@@ -771,7 +771,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
             }
         }
         const uint32_t user_cap = app::Get().fps_cap;
-        const float hz = user_cap == app::frame_rate::kDisplayRefresh ? host::DisplayMaxRefreshHz() : 60.0f;
+        const float hz = user_cap == app::frame_rate::kDisplayRefresh ? host::DisplayRefreshHz() : 60.0f;
         const uint32_t resolved_cap = app::frame_rate::ResolveCap(user_cap, hz);
         const bool independent_simulation = game::timing::HighRefreshActive();
         eff_cap = app::frame_rate::EffectiveCap(resolved_cap, pi, independent_simulation);

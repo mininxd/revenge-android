@@ -16,6 +16,7 @@ int main() {
     assert(!IsFrontendState(0x005163D8, 7));
     assert(!IsFrontendState(0, 0));
     assert(!IsFrontendDraw());
+    assert(!LoadingBackdrop());
     Near(HudAnchor(), 0);
     float captured_anchor = 0;
     {
@@ -37,52 +38,82 @@ int main() {
         DrawContextScope current(current_frontend, 1);
         Near(HudAnchor(), 1);
         {
-            DrawContextScope queued(captured_frontend, captured_anchor);
+            DrawContextScope queued(captured_frontend, captured_anchor, true);
             assert(IsFrontendDraw());
+            assert(LoadingBackdrop());
             Near(HudAnchor(), -1);
             {
                 DrawContextScope nested(current_frontend);
                 assert(!IsFrontendDraw());
+                assert(!LoadingBackdrop());
                 Near(HudAnchor(), 0);
             }
             assert(IsFrontendDraw());
+            assert(LoadingBackdrop());
             Near(HudAnchor(), -1);
         }
         assert(!IsFrontendDraw());
+        assert(!LoadingBackdrop());
         Near(HudAnchor(), 1);
     }
     assert(!IsFrontendDraw());
+    assert(!LoadingBackdrop());
     Near(HudAnchor(), 0);
     constexpr Rect viewport{0, 16, 640, 464};
     constexpr Rect background{0, 16, 640, 464};
-    auto movie = [&](Rect bounds, uint32_t vertices = 4, bool frontend = true, uint32_t format = 0x12,
-                     bool linear = true, bool texture_is_rt = false, Rect vp = {0, 16, 640, 464},
-                     Rect uv = {0, 0, 640, 480}) {
-        return IsMenuMovie(frontend, texture_is_rt, format, linear, 640, 480, vertices,
-                           bounds, uv, vp, 640, 480);
+    auto backdrop = [&](Rect bounds, uint32_t vertices = 4, bool screen_space = true,
+                        bool main_surface = true, bool depth_free = true, Rect vp = {0, 16, 640, 464}) {
+        return IsFullscreenBackdrop(screen_space, main_surface, depth_free, vertices, bounds, vp, 640, 480);
     };
-    assert(movie(background));
-    assert(movie(background, 6));
-    // These batches from app_logs.txt sample the same 640x480 movie texture.
-    assert(!movie({32, 111.2f, 610, 124.2f}, 96));
-    assert(!movie({-30, 139.2f, 357, 194.3f}, 75));
-    assert(!movie({357.6f, 119.6f, 603.5f, 151.3f}, 78));
-    assert(!movie({69, 153.2f, 581, 272.7f}, 6));
-    assert(!movie(background, 6, true, 0x12, true, false, viewport, {0, 0, 1, 1}));
-    assert(!movie(background, 4, true, 0x12, true, false, viewport, {0, 0, 640, 240}));
-    assert(!movie(background, 4, false));
-    assert(!movie(background, 4, true, 0x0E));
-    assert(!movie(background, 4, true, 0x12, false));
-    assert(!movie(background, 4, true, 0x12, true, true));
-    assert(!movie(background, 3));
-    assert(!movie(background, 8));
-    assert(!movie({0, 16, 320, 464}, 4, true, 0x12, true, false, {0, 16, 320, 464}));
-    assert(!movie({160, 136, 480, 344}, 4, true, 0x12, true, false, {160, 136, 480, 344}));
-    assert(!movie({0, 0, std::numeric_limits<float>::infinity(), 480}));
+    // The decoded menu movie, a normalized-UV loading image and a textured
+    // full-screen gameplay effect all use the same geometric coverage rule.
+    // Their texture formats, UV units and stale texture bindings cannot change it.
+    assert(backdrop(background));
+    assert(backdrop(background, 6));
+    assert(backdrop({0, 0, 640, 480}, 4, true, true, true, {0, 0, 640, 480}));
+    assert(backdrop({0, 16, 1280, 912}, 3));
+    // Foreground batches observed in app_logs.txt also sample the movie texture.
+    assert(!backdrop({32, 111.2f, 610, 124.2f}, 96));
+    assert(!backdrop({-30, 139.2f, 357, 194.3f}, 75));
+    assert(!backdrop({357.6f, 119.6f, 603.5f, 151.3f}, 78));
+    assert(!backdrop({69, 153.2f, 581, 272.7f}, 6));
+    assert(!backdrop({0, 16, 640, 32}));
+    assert(!backdrop({0, 448, 640, 464}));
+    assert(!backdrop({0, 16, 320, 464}));
+    // World draws, offscreen targets, depth-tested geometry, split views and
+    // embedded previews retain their own viewport.
+    assert(!backdrop(background, 4, false));
+    assert(!backdrop(background, 4, true, false));
+    assert(!backdrop(background, 4, true, true, false));
+    assert(!backdrop(background, 2));
+    assert(!backdrop(background, 5));
+    assert(!backdrop(background, 8));
+    assert(!backdrop({0, 16, 320, 464}, 4, true, true, true, {0, 16, 320, 464}));
+    assert(!backdrop({160, 136, 480, 344}, 4, true, true, true, {160, 136, 480, 344}));
+    assert(!backdrop({0, 0, std::numeric_limits<float>::infinity(), 480}));
+    assert(!IsFullscreenBackdrop(true, true, true, 4, background, viewport,
+                                 std::numeric_limits<float>::infinity(), 480));
     assert(!CoversViewport({640, 464, 0, 16}, viewport));
     assert(!CoversViewport(background, {0, 16, 0, 464}));
+    constexpr std::array<Point, 4> quad{{{0, 16}, {640, 16}, {0, 464}, {640, 464}}};
+    constexpr std::array<Triangle, 2> quad_triangles{{{0, 1, 2}, {2, 1, 3}}};
+    assert(MeshCoversViewport(quad, quad_triangles, background, viewport));
+    constexpr std::array<Triangle, 2> reverse_triangles{{{2, 1, 0}, {3, 1, 2}}};
+    assert(MeshCoversViewport(quad, reverse_triangles, background, viewport));
+    constexpr std::array<Triangle, 1> half{{{0, 1, 2}}};
+    assert(!MeshCoversViewport(quad, half, background, viewport));
+    constexpr std::array<Triangle, 2> repeated_half{{{0, 1, 2}, {2, 1, 0}}};
+    assert(!MeshCoversViewport(quad, repeated_half, background, viewport));
+    constexpr std::array<Point, 6> separated{{{0, 16}, {640, 16}, {320, 96},
+                                             {0, 464}, {640, 464}, {320, 384}}};
+    constexpr std::array<Triangle, 2> separated_triangles{{{0, 1, 2}, {3, 4, 5}}};
+    assert(!MeshCoversViewport(separated, separated_triangles, background, viewport));
+    constexpr std::array<Point, 3> fullscreen_triangle{{{0, 16}, {1280, 16}, {0, 912}}};
+    assert(MeshCoversViewport(fullscreen_triangle, half, {0, 16, 1280, 912}, viewport));
+    constexpr std::array<Triangle, 1> invalid_index{{{0, 1, 4}}};
+    assert(!MeshCoversViewport(quad, invalid_index, background, viewport));
 
-    const auto transform = MovieToSurface(viewport, 640, 480);
+    const auto transform = ViewportToSurface(viewport, 640, 480);
     Near(transform.scale_x, 1);
     Near(transform.offset_x, 0);
     Near(transform.scale_y, 480.f / 448);
@@ -93,6 +124,15 @@ int main() {
     const auto movie_pixels = TransformPixels(viewport, transform, 640, 480);
     Near(movie_pixels.x0, 0); Near(movie_pixels.y0, 0);
     Near(movie_pixels.x1, 640); Near(movie_pixels.y1, 480);
+    // A horizontal-only viewport adjustment must expand the scissor even when
+    // no explicit guest scissor is set and the vertical transform is identity.
+    constexpr Rect horizontal_margin{1, 0, 639, 480};
+    assert(backdrop(horizontal_margin, 4, true, true, true, horizontal_margin));
+    const auto horizontal = ViewportToSurface(horizontal_margin, 640, 480);
+    Near(horizontal.scale_y, 1);
+    const auto horizontal_pixels = TransformPixels(horizontal_margin, horizontal, 640, 480);
+    Near(horizontal_pixels.x0, 0); Near(horizontal_pixels.x1, 640);
+    Near(horizontal_pixels.y0, 0); Near(horizontal_pixels.y1, 480);
     // The same affine mapping expands the GPU scissor at any render scale.
     // Bounds rounded outward before the transform still cover the whole image.
     for (const float scale : {.5f, .675f, 1.f, 1.125f, 1.6875f, 2.f}) {
@@ -149,7 +189,7 @@ int main() {
     const auto identity = TransformPixels(viewport, {}, 640, 480);
     Near(identity.x0, viewport.x0); Near(identity.x1, viewport.x1);
     Near(identity.y0, viewport.y0); Near(identity.y1, viewport.y1);
-    const auto offset = MovieToSurface({40, 20, 620, 440}, 640, 480);
+    const auto offset = ViewportToSurface({40, 20, 620, 440}, 640, 480);
     Near((2 * 40.f / 640 - 1) * offset.scale_x + offset.offset_x, -1);
     Near((2 * 620.f / 640 - 1) * offset.scale_x + offset.offset_x, 1);
     Near((1 - 2 * 20.f / 480) * offset.scale_y + offset.offset_y, 1);
@@ -157,8 +197,8 @@ int main() {
     const auto offset_pixels = TransformPixels({40, 20, 620, 440}, offset, 640, 480);
     Near(offset_pixels.x0, 0); Near(offset_pixels.y0, 0);
     Near(offset_pixels.x1, 640); Near(offset_pixels.y1, 480);
-    const auto invalid = MovieToSurface({0, 0, 0, 0}, 640, 480);
+    const auto invalid = ViewportToSurface({0, 0, 0, 0}, 640, 480);
     Near(invalid.scale_x, 1); Near(invalid.scale_y, 1);
     Near(invalid.offset_x, 0); Near(invalid.offset_y, 0);
-    std::puts("PASS: menu movie classification and full-surface clip transform preserve menu artwork");
+    std::puts("PASS: full-screen backgrounds fill the surface while foreground UI keeps its layout");
 }

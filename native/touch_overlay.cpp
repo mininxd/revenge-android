@@ -297,10 +297,6 @@ void Draw(const View& v, std::vector<Quad>& out) {
         const float size = ag.r * (active ? 2.1f : 2.f);
         Sprite(out, Around({ag.cx, ag.cy}, size, size), icons[kAutoGas], vis_a, cr, cg, cb);
     }
-    if (!v.editing && v.mode == TouchMode::Driving && v.cb_ripple > 0.f) {
-        const float lift = h * .045f * (1.f - v.cb_ripple);
-        Text(out, {v.cb_tap_pos.x, std::max(h * .04f, v.cb_tap_pos.y - lift)}, h * .038f, "Tap the screen", v.cb_ripple * v.fade);
-    }
     if (v.editing) Editor(v, out);
 }
 

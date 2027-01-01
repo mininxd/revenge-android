@@ -21,6 +21,13 @@ inline bool HighRefresh(uint32_t resolved_cap) {
     return resolved_cap == 0 || resolved_cap > 60;
 }
 
+inline bool UsesElapsedSimulation(uint32_t setting, float display_hz) {
+    // Display pacing can change between 60 Hz and higher modes at runtime.
+    // Keep elapsed-time simulation across that change, including half-rate
+    // guest frames, so a 60 Hz display does not become a 30 FPS render cap.
+    return setting == kDisplayRefresh || HighRefresh(ResolveCap(setting, display_hz));
+}
+
 inline float MaximumRefreshHz(float supported_hz, float current_hz) {
     const auto valid = [](float hz) { return std::isfinite(hz) && hz >= 30.0f && hz <= 1000.0f; };
     if (valid(supported_hz)) return supported_hz;

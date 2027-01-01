@@ -33,8 +33,8 @@ X86_FUNC(sub_001BBD00) {
         return;
     }
     const uint32_t setting = app::Get().fps_cap;
-    const float hz = setting == app::frame_rate::kDisplayRefresh ? host::DisplayMaxRefreshHz() : 60.0f;
-    if (app::frame_rate::HighRefresh(app::frame_rate::ResolveCap(setting, hz))) {
+    const float hz = setting == app::frame_rate::kDisplayRefresh ? host::DisplayRefreshHz() : 60.0f;
+    if (app::frame_rate::UsesElapsedSimulation(setting, hz)) {
         // USA main loop: sub_001BBCA0 sets a fixed 16.6667 ms tick.
         // sub_001BBD00 accumulates elapsed RDTSC time and subtracts the ticks
         // already executed. The original minimum of one tick per render makes

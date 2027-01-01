@@ -27,7 +27,7 @@ app::Settings& app::Get() { static Settings settings; return settings; }
 #if __has_include("app/game_info.h")
 app::Renderer app::DefaultRenderer() { return Renderer::Vulkan; }
 #endif
-namespace host { float DisplayMaxRefreshHz() { return display_hz; } }
+namespace host { float DisplayRefreshHz() { return display_hz; } }
 
 X86_EXTERN_FUNC(sub_00014660);
 X86_EXTERN_FUNC(sub_001BBD00);
@@ -155,7 +155,7 @@ static void CheckChangesAndStalls() {
         assert(X86_MEM64(kTimer + 0x20) == kStep);
     }
     display_hz = 60;
-    Frame(kStep); assert(!game::timing::HighRefreshActive());
+    Frame(kStep); assert(game::timing::HighRefreshActive());
     display_hz = 144;
     Frame(kStep); assert(game::timing::HighRefreshActive());
     // Game-requested double-tick frames still average 60 ticks/second in high
@@ -210,9 +210,13 @@ static void CheckCaps() {
     assert(ResolveCap(1, std::numeric_limits<float>::quiet_NaN()) == 60);
     assert(ResolveCap(2, 120) == 60);
     assert(ResolveCap(0, 120) == 0);
-    // Auto must use panel capabilities even while Android is still at 60 Hz.
-    assert(ResolveCap(1, MaximumRefreshHz(120, 60)) == 120);
-    assert(ResolveCap(1, MaximumRefreshHz(90, 60)) == 90);
+    // Rendering follows the active mode, independently from the mode request.
+    assert(ResolveCap(1, 60) == 60);
+    assert(ResolveCap(1, 90) == 90);
+    assert(UsesElapsedSimulation(1, 60));
+    assert(UsesElapsedSimulation(1, 90));
+    assert(!UsesElapsedSimulation(60, 120));
+    assert(UsesElapsedSimulation(0, 60));
     assert(MaximumRefreshHz(0, 90) == 90);
     assert(MaximumRefreshHz(std::numeric_limits<float>::quiet_NaN(), 120) == 120);
     assert(MaximumRefreshHz(165, 0) == 165);

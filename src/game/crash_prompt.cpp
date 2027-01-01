@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include "common/options.h"
+#include "common/input_activity.h"
 #include "cpu/x86_ops.h"
 #include "game/guest_mem_safe.h"
 
@@ -23,7 +24,8 @@ uint32_t Prompt(uint8_t* base) {
 // a separate B icon (+0x57C), then applies the original readiness/visibility.
 X86_FUNC(sub_00063780) {
     const uint32_t hud = game::safe_mem::Read32(ctx.esp + 4);
-    const bool touch = game::Opt().touch_controls && game::safe_mem::CanAccess(hud, 0x700);
+    const bool touch = game::Opt().touch_controls && !input::activity::GamepadActive() &&
+                       game::safe_mem::CanAccess(hud, 0x700);
     const uint32_t original_text = touch ? X86_MEM32(hud + 0x6F8) : 0;
     const uint32_t text = touch ? Prompt(base) : 0;
     if (text) X86_MEM32(hud + 0x6F8) = text;

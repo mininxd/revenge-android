@@ -17,13 +17,14 @@ constexpr uint64_t kStep = 12000, kFrequency = kStep * 60;
 std::vector<uint8_t> memory(0x1000000);
 uint64_t counter, ticks, presents;
 uint32_t interval, effective_cap;
+float display_hz = 120;
 }
 
 app::Settings& app::Get() { static Settings settings; return settings; }
 #if __has_include("app/game_info.h")
 app::Renderer app::DefaultRenderer() { return Renderer::Vulkan; }
 #endif
-namespace host { float DisplayMaxRefreshHz() { return 120; } }
+namespace host { float DisplayRefreshHz() { return display_hz; } }
 
 X86_EXTERN_FUNC(sub_00014660);
 X86_FUNC(sub_00012060) { ++ticks; ctx.esp += 4; }
@@ -31,7 +32,7 @@ X86_FUNC(sub_00013770) { interval = ctx.edx; ctx.esp += 4; }
 X86_FUNC(sub_001E3C30) { ctx.esp += 4; }
 X86_FUNC(sub_001E3DD0) {
     ++presents;
-    const uint32_t cap = app::frame_rate::ResolveCap(app::Get().fps_cap, 120);
+    const uint32_t cap = app::frame_rate::ResolveCap(app::Get().fps_cap, display_hz);
     effective_cap = app::frame_rate::EffectiveCap(cap, interval,
                                                 game::timing::HighRefreshActive());
     ctx.esp += 4;
@@ -126,5 +127,16 @@ int main() {
     X86_MEM32(kMain + 0x5B284) = UINT32_MAX;
     for (unsigned f = 0; f < 240; ++f) Frame(kStep / 2);
     assert(effective_cap == 120);
+    // Auto tracks actual display changes, including a 60 Hz half-rate guest
+    // path, while physics still advances sixty ticks per second.
+    Reset(0, true, app::frame_rate::kDisplayRefresh);
+    for (uint32_t rate : {90u, 120u, 60u, 144u, 90u}) {
+        display_hz = float(rate);
+        for (unsigned f = 0; f < rate * 2; ++f) Frame(kFrequency / rate);
+        const uint64_t before = ticks;
+        for (unsigned f = 0; f < rate * 10; ++f) Frame(kFrequency / rate);
+        assert(effective_cap == rate);
+        assert(ticks - before >= 599 && ticks - before <= 601);
+    }
     std::puts("game loop timing: passed");
 }

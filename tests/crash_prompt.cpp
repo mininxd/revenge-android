@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "common/options.h"
+#include "common/input_activity.h"
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -90,6 +91,22 @@ int main() {
     assert(X86_MEMF32(kLabel + 0x1C) == 0.0f && X86_MEMF32(kIcon + 0x1C) == 0.0f);
     Update(true, false);
     assert(X86_MEMF32(kLabel + 0x1C) == 0.0f);
+    // Switching input changes the native ready entry before another tap.
+    input::activity::GamepadUsed(input::activity::SdlSource(1));
+    Update(true);
+    assert(Text() == u"TAP" && X86_MEMF32(kIcon + 0x1C) == 1.0f);
+    input::activity::Removed(input::activity::SdlSource(2));
+    Update(true);
+    assert(Text() == u"TAP");
+    input::activity::TouchUsed();
+    Update(true);
+    assert(Text() == u"Tap Screen" && X86_MEMF32(kIcon + 0x1C) == 0.0f);
+    input::activity::GamepadUsed(input::activity::AndroidSource(9));
+    Update(true);
+    assert(Text() == u"TAP" && X86_MEMF32(kIcon + 0x1C) == 1.0f);
+    input::activity::Removed(input::activity::AndroidSource(9));
+    Update(true);
+    assert(Text() == u"Tap Screen" && X86_MEMF32(kIcon + 0x1C) == 0.0f);
     game::Opt().touch_controls = false;
     Update(true);
     assert(Text() == u"TAP");
@@ -97,5 +114,5 @@ int main() {
     game::Opt().touch_controls = true;
     Update(true);
     assert(Text() == u"Tap Screen" && X86_MEMF32(kIcon + 0x1C) == 0.0f);
-    std::puts("PASS: native Crashbreaker ready prompt says Tap Screen before input, with original readiness and controller fallback");
+    std::puts("PASS: native Crashbreaker ready prompt follows touch/gamepad changes before input, with original readiness");
 }

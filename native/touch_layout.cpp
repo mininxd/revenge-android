@@ -19,7 +19,7 @@ bool Layout::Visible(Control id, TouchMode mode, bool editing) const {
     if (!editing && (hidden || places[id].hidden)) return false;
     if (mode == TouchMode::Title) return false;
     if (id == Swap) return true;
-    if (id == Crashbreaker) return false;  // Handled by center-screen tap ("Tap the screen")
+    if (id == Crashbreaker) return false;  // Handled by the center-screen tap.
     const bool driving = mode == TouchMode::Driving;
     if (id == Stick) return driving ? analog : menu_analog;
     if (id == Left || id == Right) return driving && !analog;

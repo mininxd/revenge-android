@@ -10,6 +10,7 @@
 
 #include "app/app.h"
 #include "common/graphics_menu.h"
+#include "common/input_activity.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "host.h"
@@ -102,7 +103,6 @@ bool auto_gas = false;
 constexpr uint64_t kHoldMs = 850;
 constexpr uint64_t kCbPhaseMs = 36;
 constexpr uint64_t kCbStreakWindowMs = 750;
-constexpr uint64_t kCbRippleMs = 450;
 constexpr uint64_t kAutoGasHoldLockMs = 140;
 constexpr int kCbMaxQueued = 8;
 
@@ -114,7 +114,6 @@ void Clear() {
     view.held.fill(false);
     view.stick = {};
     view.skip = 0;
-    view.cb_ripple = 0;
     view.auto_gas = false;
     view.gas_drag_up = false;
     view.gas_armed = false;
@@ -341,7 +340,7 @@ void Move(Finger& f, Point p) {
     }
 }
 
-void TriggerCrashbreakerTap(Point p, uint64_t now) {
+void TriggerCrashbreakerTap(uint64_t now) {
     cb_streak = (cb_last_tap != 0 && now - cb_last_tap <= kCbStreakWindowMs) ? std::min(cb_streak + 1, 3) : 1;
     const int mult = cb_streak + 1;  // 1st tap -> x2, 2nd -> x3, 3rd+ -> x4
     cb_last_tap = now;
@@ -350,8 +349,6 @@ void TriggerCrashbreakerTap(Point p, uint64_t now) {
         cb_active = true;
     }
     cb_pulses_remaining = std::min(cb_pulses_remaining + mult, kCbMaxQueued);
-    view.cb_tap_pos = p;
-    view.cb_ripple = 1.f;
 }
 
 bool InCrashbreakerZone(Point p) {
@@ -360,6 +357,7 @@ bool InCrashbreakerZone(Point p) {
 }
 
 void DownAt(SDL_FingerID id, Point p, uint64_t now) {
+    input::activity::TouchUsed();
     SetTouch(true, now);
     Finger f{id, p, now};
     if (view.editing) return BeginEdit(f);
@@ -382,7 +380,7 @@ void DownAt(SDL_FingerID id, Point p, uint64_t now) {
         });
         if (f.button == Count) {
             if (current == TouchMode::Driving && !view.layout.hidden && InCrashbreakerZone(p)) {
-                TriggerCrashbreakerTap(p, now);
+                TriggerCrashbreakerTap(now);
                 return;
             }
             if (current == TouchMode::Title && !view.layout.hidden) {
@@ -478,9 +476,6 @@ void UpdateHeld(uint64_t now) {
         }
     }
     if (cb_pulses_remaining == 0) cb_active = false;
-    view.cb_ripple = (cb_last_tap != 0 && now >= cb_last_tap && now - cb_last_tap < kCbRippleMs)
-                         ? 1.f - float(now - cb_last_tap) / kCbRippleMs
-                         : 0.f;
     if (view.skip == 0) skip_sent = false;
     if (view.skip == 1 && !skip_sent) {
         skip_sent = true;
@@ -566,6 +561,10 @@ bool OnEvent(const SDL_Event& e) {
     } else if (it == fingers.end()) {
         return false;
     } else if (e.type == SDL_EVENT_FINGER_MOTION) {
+        if (Distance(it->point, p) >= 2.f) {
+            input::activity::TouchUsed();
+            SetTouch(true, now);
+        }
         Move(*it, p);
     } else {
         const Finger f = *it;
@@ -582,7 +581,7 @@ void PadUsed() {
 
 bool Shown() {
     std::lock_guard guard(lock);
-    return game::Opt().touch_controls && ready && (using_touch || view.editing);
+    return game::Opt().touch_controls && ready && (!input::activity::GamepadActive() || view.editing);
 }
 
 void Apply(int port, input::Pad& pad) {
@@ -636,6 +635,7 @@ void BuildOverlay(std::vector<Quad>& out, float w, float h) {
             view.toolbar = {w / 2, h * .18f};
         }
         const auto now = SDL_GetTicks();
+        if (!view.editing) SetTouch(!input::activity::GamepadActive(), now);
         view.fade = touch_enabled ? Alpha(now) : 0.f;
         draw_touch = touch_enabled && view.fade > 0.f &&
                      view.mode != TouchMode::Loading && view.mode != TouchMode::LockedMovie;

@@ -630,13 +630,13 @@ constexpr uint32_t kFirstRunRenderPercent = 50;
 
 void PhoneFrameDefaults(Settings& s) {
     s.render_percent = kFirstRunRenderPercent;
-    s.fps_cap = 60;
+    s.fps_cap = frame_rate::kDisplayRefresh;
     s.vsync = false;
     game::Options& o = game::Opt();
     o.dynamic_resolution = false;
     o.dynamic_min_percent = 25;
     o.dynamic_max_percent = 90;
-    o.dynamic_target_fps = s.fps_cap;
+    o.dynamic_target_fps = 60;
 }
 
 }  // namespace
@@ -668,7 +668,9 @@ void Load() {
     s.width = t["width"].value_or(s.width);
     s.height = t["height"].value_or(s.height);
     s.render_percent = t["render_percent"].value_or(s.render_percent);
-    s.fps_cap = t["fps_cap"].value_or(s.fps_cap);
+    // The FPS setting is hidden; replace saved unlimited/manual caps with
+    // live display pacing, including existing installations.
+    s.fps_cap = frame_rate::kDisplayRefresh;
     s.vsync = t["vsync"].value_or(s.vsync);
     s.aniso = t["anisotropic_filtering"].value_or(s.aniso);
     s.join_ip = t["join_ip"].value_or(s.join_ip);
@@ -681,7 +683,7 @@ void Load() {
     // Normalize simplified Motion Blur (Off / On), Display Logs (Off / Minimal / Full / Debug), and sync Dynamic Res FPS target
     game::Opt().motion_blur = game::Opt().motion_blur ? 1u : 0u;
     game::Opt().display_logs = std::min(game::Opt().display_logs, 3u);
-    if (s.fps_cap >= 30u) game::Opt().dynamic_target_fps = s.fps_cap;
+    game::Opt().dynamic_target_fps = frame_rate::ResolveCap(s.fps_cap, host::DisplayRefreshHz());
     if (kGame.load) kGame.load(&t);
 }
 
@@ -787,7 +789,7 @@ std::recursive_mutex& UiLock() {
 }
 
 void Pace() {
-    surface_sync::PaceTarget(Get().fps_cap);
+    surface_sync::PaceTarget(frame_rate::ResolveCap(Get().fps_cap, host::DisplayRefreshHz()));
 }
 
 }  // namespace app

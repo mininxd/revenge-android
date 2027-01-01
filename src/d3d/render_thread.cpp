@@ -25,6 +25,7 @@
 #include "game/object_logger.h"
 #include "game/city_detail.h"
 #include "game/draw_context.h"
+#include "game/loading_layout.h"
 #include "game/guest_mem_safe.h"
 #include "gpu/backend.h"
 #include "gpu/texture.h"
@@ -66,6 +67,7 @@ struct Cmd {
     Op op;
     uint8_t city_mode = 1;
     bool frontend = false;
+    bool loading_backdrop = false;
     float hud_anchor = 0.f;
     uint32_t a = 0;
     uint32_t b = 0;
@@ -172,6 +174,7 @@ public:
         SendState(s);
         Cmd c{Op::Draw};
         c.hud_anchor = game::ui_layout::HudAnchor();
+        c.loading_backdrop = game::ui_layout::LoadingBackdrop();
         c.city_mode = game::city_detail::draw_mode;
         c.frontend = game::ui_layout::IsFrontendState(game::safe_mem::Read32(0x00549178),
                                                     game::safe_mem::Read32(0x005491C0));
@@ -252,6 +255,7 @@ public:
     }
 
     void Present(const Surface& front) override {
+        game::ui_layout::AdvanceLoadingLayoutFrame();
         if (!skip_frame_) {
             const bool perf = diag::Perf();
             Clock::time_point t{};
@@ -672,7 +676,7 @@ private:
             }
             case Op::Draw: {
                     const game::city_detail::DrawScope scope(c.city_mode);
-                    const game::ui_layout::DrawContextScope context(c.frontend, c.hud_anchor);
+                    const game::ui_layout::DrawContextScope context(c.frontend, c.hud_anchor, c.loading_backdrop);
                     inner_->Draw(state_, c.a, c.b, c.c, c.d ? data : nullptr);
                     break;
                 }

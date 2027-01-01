@@ -1,6 +1,7 @@
 #include "common/graphics_menu.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <span>
@@ -14,7 +15,13 @@ namespace app {
 namespace graphics {
 namespace {
 
-constexpr uint32_t kScales[] = {30, 50, 60, 75, 100, 125, 150, 175, 200};
+constexpr auto kScales = [] {
+    std::array<uint32_t, 19> scales{};
+    size_t index = 0;
+    for (uint32_t value = 30; value <= 100; value += 5) scales[index++] = value;
+    for (uint32_t value = 125; value <= 200; value += 25) scales[index++] = value;
+    return scales;
+}();
 constexpr uint32_t kAntiAliasing[] = {0, 1, 2, 3, 4};
 constexpr uint32_t kSync[] = {0, 1};
 constexpr uint32_t kFilters[] = {0, 2, 4, 8, 16};

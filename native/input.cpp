@@ -17,6 +17,7 @@
 #include <SDL3/SDL.h>
 
 #include "app/app.h"
+#include "common/input_activity.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -29,6 +30,7 @@ namespace {
 // a controller takes the lowest free port when it is plugged in and keeps it until it is unplugged
 std::mutex g_lock;
 SDL_Gamepad* g_pads[4] = {};
+activity::Gamepad g_activity[4];
 
 constexpr SDL_GamepadButton kButtons[] = {
     SDL_GAMEPAD_BUTTON_DPAD_UP,    SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
@@ -87,6 +89,7 @@ void AddPad(SDL_JoystickID id) {
     SDL_Gamepad** slot = std::find(std::begin(g_pads), std::end(g_pads), nullptr);
     if (slot == std::end(g_pads)) return;
     *slot = SDL_OpenGamepad(id);
+    g_activity[slot - g_pads] = {};
     MapPad(int(slot - g_pads), *slot);
     const char* name = *slot ? SDL_GetGamepadName(*slot) : SDL_GetError();
     LOGI("input: controller %d %s: %s", int(slot - g_pads) + 1, *slot ? "plugged in" : "failed to open", name ? name : "");
@@ -95,6 +98,8 @@ void AddPad(SDL_JoystickID id) {
 void RemovePad(SDL_JoystickID id) {
     for (int i = 0; i < 4; i++) {
         if (!g_pads[i] || SDL_GetGamepadID(g_pads[i]) != id) continue;
+        activity::Removed(activity::SdlSource(id));
+        g_activity[i] = {};
         SDL_CloseGamepad(g_pads[i]);
         g_pads[i] = nullptr;
         MapPad(i, nullptr);
@@ -123,8 +128,20 @@ void Read(SDL_Gamepad* pad, Pad& p) {
 struct Loose {
     uint16_t keys = 0;
     Pad axes;
+    activity::Gamepad activity;
 };
 std::unordered_map<int, Loose> g_loose;
+
+void ObserveLoose(int device, Loose& loose) {
+    Pad pad = loose.axes;
+    pad.connected = true;
+    pad.buttons |= loose.keys >> 8;
+    for (int i = 0; i < 8; ++i)
+        if (loose.keys & (1u << i)) pad.analog[i] = 255;
+    const auto& options = game::Opt();
+    if (loose.activity.Update(pad, options.left_deadzone, options.right_deadzone))
+        activity::GamepadUsed(activity::AndroidSource(uint32_t(device)));
+}
 
 // Any player can pause. Don't let a held Save or Cancel reach the underlying menu.
 struct OverlayLatch {
@@ -235,11 +252,13 @@ Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseKey(
     auto it = g_loose.find(device);
     if (it != g_loose.end() && (it->second.keys & mask)) {
         if (!down) it->second.keys &= ~mask;
+        ObserveLoose(device, it->second);
         return true;
     }
     if (!down || repeat || Mapped(identity, mask)) return false;
     if (it == g_loose.end()) LOGI("input: forwarding Android controller %d to port 1", device);
     g_loose[device].keys |= mask;
+    ObserveLoose(device, g_loose[device]);
     return true;
 }
 
@@ -261,6 +280,7 @@ Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseAxes(
     axes.analog[6] = Trigger(lt);
     axes.analog[7] = Trigger(rt);
     axes.buttons = (hy < -.5f) | ((hy > .5f) << 1) | ((hx < -.5f) << 2) | ((hx > .5f) << 3);
+    ObserveLoose(device, g_loose[device]);
     return true;
 }
 
@@ -268,11 +288,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseRemove(JNIEnv*, jclass, jint device) {
     std::lock_guard lock(g_loose_lock);
     g_loose.erase(device);
+    activity::Removed(activity::AndroidSource(uint32_t(device)));
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_mininxd_revengerecomp_RevengeActivity_nativeLooseRelease(JNIEnv*, jclass) {
     std::lock_guard lock(g_loose_lock);
+    for (const auto& [device, loose] : g_loose) activity::Removed(activity::AndroidSource(uint32_t(device)));
     g_loose.clear();
 }
 
@@ -321,7 +343,18 @@ Pad Poll(int port) {
     Pad p;
     {
         std::lock_guard lock(g_lock);
-        if (SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr) Read(pad, p);
+        if (SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr) {
+            const auto source = activity::SdlSource(SDL_GetGamepadID(pad));
+            if (SDL_GamepadConnected(pad)) {
+                Read(pad, p);
+                const auto& options = game::Opt();
+                if (g_activity[port].Update(p, options.left_deadzone, options.right_deadzone))
+                    activity::GamepadUsed(source);
+            } else {
+                g_activity[port] = {};
+                activity::Removed(source);
+            }
+        }
     }
     if (port == 0) MergeLoose(p);
     ShapeSticks(p);
@@ -346,9 +379,7 @@ Pad Poll(int port) {
         }
     }
     if (port == 0 && game::Opt().touch_controls) {
-        const auto pushed = [](int16_t v) { return std::abs(int(v)) > 16000; };
-        if (p.buttons || std::any_of(std::begin(p.analog), std::end(p.analog), [](uint8_t v) { return v > 64; }) ||
-            pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry)) touch::PadUsed();
+        if (activity::GamepadActive()) touch::PadUsed();
         touch::Apply(port, p);
     }
     if (app::kGame.pad) app::kGame.pad(port, p);

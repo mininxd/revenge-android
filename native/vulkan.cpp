@@ -2052,7 +2052,8 @@ inline void ReadDrawPos(const Assembled& a, uint32_t vtx, float out[3]) {
 }
 
 bool UiQuadBounds(const State& s, const Assembled& a, bool screen_program, const float* matrix,
-                  GuestExtent size, game::ui_layout::Rect& bounds) {
+                  GuestExtent size, game::ui_layout::Rect& bounds,
+                  std::array<game::ui_layout::Point, 6>* positions = nullptr) {
     if (a.vertex_count < 3 || a.vertex_count > 6 || !(a.regs & 1u)) return false;
     const auto& element = a.elements[0];
     if (element.format != DXGI_FORMAT_R32G32_FLOAT && element.format != DXGI_FORMAT_R32G32B32_FLOAT &&
@@ -2076,6 +2077,7 @@ bool UiQuadBounds(const State& s, const Assembled& a, bool screen_program, const
             y = (1 - (p[0] * matrix[1] + p[1] * matrix[5] + p[2] * matrix[9] + matrix[13]) / w) * size.h / 2;
         }
         if (!std::isfinite(x) || !std::isfinite(y)) return false;
+        if (positions) (*positions)[i] = {x, y};
         x0 = std::min(x0, x); y0 = std::min(y0, y);
         x1 = std::max(x1, x); y1 = std::max(y1, y);
     }
@@ -2083,27 +2085,7 @@ bool UiQuadBounds(const State& s, const Assembled& a, bool screen_program, const
     return game::ui_layout::Valid(bounds);
 }
 
-bool UiQuadTexcoords(const Assembled& a, game::ui_layout::Rect& bounds) {
-    if (!(a.regs & 2u) || a.vertex_count < 3u || a.vertex_count > 6u) return false;
-    const auto& element = a.elements[1];
-    if (element.format != DXGI_FORMAT_R32G32_FLOAT && element.format != DXGI_FORMAT_R32G32B32_FLOAT &&
-        element.format != DXGI_FORMAT_R32G32B32A32_FLOAT) return false;
-    if (element.buffer >= a.buffer_count) return false;
-    const auto& buffer = a.buffers[element.buffer];
-    if (!buffer.src || !buffer.stride ||
-        uint64_t(a.vertex_count - 1u) * buffer.stride + element.offset + sizeof(float) * 2u > buffer.bytes) return false;
-    bounds = {1e30f, 1e30f, -1e30f, -1e30f};
-    for (uint32_t i = 0; i < a.vertex_count; ++i) {
-        float uv[2];
-        std::memcpy(uv, buffer.src + size_t(i) * buffer.stride + element.offset, sizeof(uv));
-        if (!std::isfinite(uv[0]) || !std::isfinite(uv[1])) return false;
-        bounds.x0 = std::min(bounds.x0, uv[0]); bounds.x1 = std::max(bounds.x1, uv[0]);
-        bounds.y0 = std::min(bounds.y0, uv[1]); bounds.y1 = std::max(bounds.y1, uv[1]);
-    }
-    return game::ui_layout::Valid(bounds);
-}
-
-// Full-screen fades and masks cover the widened world. Menu artwork keeps its proportions.
+// Untextured fades in smaller viewports still cover that view without UI compression.
 bool FullscreenUiSolid(const State& s, const Assembled& a, bool screen_program, const float* matrix, GuestExtent size) {
     for (const auto texture : s.textures) if (texture) return false;
     game::ui_layout::Rect bounds;
@@ -2149,6 +2131,18 @@ inline bool ReadDrawTriIndices(const Assembled& a, uint32_t tri, uint32_t idx[3]
     idx[1] = i1;
     idx[2] = i2;
     return true;
+}
+
+bool UiQuadCoversViewport(const Assembled& a, const std::array<game::ui_layout::Point, 6>& positions,
+                          game::ui_layout::Rect bounds, game::ui_layout::Rect viewport) {
+    const uint32_t count = DrawTriCount(a);
+    if (!count || count > 4u || (a.index_count && !a.index_src)) return false;
+    std::array<game::ui_layout::Triangle, 4> triangles;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!ReadDrawTriIndices(a, i, triangles[i].data())) return false;
+    }
+    return game::ui_layout::MeshCoversViewport({positions.data(), a.vertex_count},
+                                              {triangles.data(), count}, bounds, viewport);
 }
 
 struct DrawScreenBounds {
@@ -3834,13 +3828,7 @@ bool VulkanBackend::CreateSwapchain() {
     window_resize_epoch_ = host::WindowResizeEpoch();
     last_desired_present_ns_ = 0;
     display_refresh_ns_ = 0;
-    if (display_timing_ok_ && get_refresh_cycle_) {
-        VkRefreshCycleDurationGOOGLE rcd{};
-        if (get_refresh_cycle_(dev_, swap_, &rcd) == VK_SUCCESS && rcd.refreshDuration > 0) {
-            display_refresh_ns_ = rcd.refreshDuration;
-            surface_sync::ReportPresentTiming(0, display_refresh_ns_);
-        }
-    }
+    PollDisplayTiming();
     UpdateWindowFrameRate();
     uint32_t count = 0;
     vkGetSwapchainImagesKHR(dev_, swap_, &count, nullptr);
@@ -6954,27 +6942,32 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     float ui_scale = 1.f;
     const bool ui_ortho = sh.fixed_transform && fixed_full[3] == 0 && fixed_full[7] == 0 &&
                           fixed_full[11] == 0 && fixed_full[15] != 0;
-    if (!counting && rt && size.w == guest_w_ && size.h == guest_h_ &&
-        (vs_meta.screen_space || a.pretransformed || (depth_free && ui_ortho)) &&
+    const bool ui_screen_space = vs_meta.screen_space || a.pretransformed || (depth_free && ui_ortho);
+    const bool ui_main_surface = !counting && rt && size.w == guest_w_ && size.h == guest_h_;
+    bool fullscreen_backdrop = false;
+    const auto& v = s.viewport;
+    const game::ui_layout::Rect viewport{float(v.x), float(v.y), float(v.x + v.w), float(v.y + v.h)};
+    if (ui_main_surface && ui_screen_space && depth_free && a.topology == Topology::Triangles) {
+        game::ui_layout::Rect bounds;
+        std::array<game::ui_layout::Point, 6> positions;
+        fullscreen_backdrop = UiQuadBounds(s, a, vs_meta.screen_space, fixed_full, size, bounds, &positions) &&
+            game::ui_layout::IsFullscreenBackdrop(ui_screen_space, ui_main_surface, depth_free, a.vertex_count,
+                                                 bounds, viewport, float(size.w), float(size.h)) &&
+            UiQuadCoversViewport(a, positions, bounds, viewport);
+        // APT sibling geometry identifies illustration tiles. Each marked tile
+        // retains the same screen mapping as the complete background.
+        fullscreen_backdrop |= game::ui_layout::LoadingBackdrop() &&
+            game::ui_layout::IsBackdropViewport(viewport, float(size.w), float(size.h));
+    }
+    if (ui_main_surface && ui_screen_space && !fullscreen_backdrop &&
         !stages.rt[0] && !stages.rt[1] && !stages.rt[2] && !stages.rt[3] &&
         !FullscreenUiSolid(s, a, vs_meta.screen_space, fixed_full, size)) {
         ui_scale = game::aspect::UiScaleX(game::Aspect());
     }
     const float ui_center = (2.f * s.viewport.x + s.viewport.w) / size.w - 1.f;
     game::ui_layout::ClipTransform ui_transform{ui_scale, ui_center * (1.f - ui_scale)};
-    if (!counting && rt && size.w == guest_w_ && size.h == guest_h_ && depth_free &&
-        game::ui_layout::IsFrontendDraw() && vs_meta.screen_space && stages.valid[0] &&
-        a.topology == Topology::Triangles) {
-        game::ui_layout::Rect bounds, texcoords;
-        const auto& v = s.viewport;
-        const game::ui_layout::Rect viewport{float(v.x), float(v.y), float(v.x + v.w), float(v.y + v.h)};
-        const auto& texture = stages.desc[0];
-        if (UiQuadBounds(s, a, true, fixed_full, size, bounds) && UiQuadTexcoords(a, texcoords) &&
-            game::ui_layout::IsMenuMovie(true, stages.rt[0], texture.format, texture.linear,
-                                        texture.width, texture.height, a.vertex_count, bounds, texcoords,
-                                        viewport, float(size.w), float(size.h))) {
-            ui_transform = game::ui_layout::MovieToSurface(viewport, float(size.w), float(size.h));
-        }
+    if (fullscreen_backdrop) {
+        ui_transform = game::ui_layout::ViewportToSurface(viewport, float(size.w), float(size.h));
     }
     PixelKey pk = MakePixelKey(s, stages.info);
     // Fixed-function stages without a bound texture pass current colour (XboxXBERecomp c9cda4a).
@@ -7356,7 +7349,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     if (W != float(pre_w) || H != float(pre_h)) {
         ScaledScissorBounds(s, W / size.w, H / size.h, int32_t(W), int32_t(H), sc_x0, sc_y0, sc_x1, sc_y1);
     }
-    if ((ui_transform.scale_x != 1.f && s.scissor_count) || ui_transform.scale_y != 1.f) {
+    if (fullscreen_backdrop || (ui_transform.scale_x != 1.f && s.scissor_count) || ui_transform.scale_y != 1.f) {
         auto scissor = game::ui_layout::TransformPixels(
             {float(sc_x0), float(sc_y0), float(sc_x1), float(sc_y1)}, ui_transform, W, H);
         if (ui_scale != 1.f && s.scissor_count) {
@@ -8006,7 +7999,21 @@ void VulkanBackend::CheckSwapchainSuboptimal() {
 }
 
 void VulkanBackend::PollDisplayTiming() {
-    if (!display_timing_ok_ || !get_past_timing_ || !swap_) return;
+    if (!display_timing_ok_ || !get_refresh_cycle_ || !swap_) return;
+    // Android can change 60/90/120/144 Hz without rebuilding the swapchain.
+    // Never attach a fresh presentation timestamp to the creation-time period:
+    // that would keep the old rate ahead of the live Choreographer clock.
+    VkRefreshCycleDurationGOOGLE cycle{};
+    const uint64_t previous_period = display_refresh_ns_;
+    display_refresh_ns_ = 0;
+    if (get_refresh_cycle_(dev_, swap_, &cycle) == VK_SUCCESS &&
+        cycle.refreshDuration >= 3'500'000ull && cycle.refreshDuration <= 40'000'000ull) {
+        display_refresh_ns_ = cycle.refreshDuration;
+        surface_sync::ReportPresentTiming(0, display_refresh_ns_);
+        if (previous_period != display_refresh_ns_) last_desired_present_ns_ = 0;
+    }
+    // Failed/invalid cycle queries must not renew a stale period's timestamp.
+    if (!display_refresh_ns_ || !get_past_timing_) return;
     uint32_t count = 0;
     if (get_past_timing_(dev_, swap_, &count, nullptr) != VK_SUCCESS || count == 0u) return;
     std::array<VkPastPresentationTimingGOOGLE, 16> timings{};

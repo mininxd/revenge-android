@@ -10,6 +10,7 @@
 
 #include "app/app.h"
 #include "common/graphics_menu.h"
+#include "common/input_activity.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -242,7 +243,7 @@ static void CheckGraphics() {
     assert(settings.render_percent == 50 && options.anti_aliasing == 0 && saves == 0);
     assert(gfx::ChangesPending());
     gfx::EndFrame();
-    assert(settings.render_percent == 60 && options.anti_aliasing == 1 && saves == 1);
+    assert(settings.render_percent == 55 && options.anti_aliasing == 1 && saves == 1);
     assert(text(1, true) == "< FXAA >");
     const char* aa_names[] = {"< OFF >", "< FXAA >", "< MSAA 2X >", "< MSAA 4X >", "< SSAA >"};
     for (uint32_t expected : {2u, 3u, 4u, 0u}) {
@@ -251,10 +252,10 @@ static void CheckGraphics() {
         assert(settings.fps_cap == 120 && options.dynamic_target_fps == 77);
     }
     apt_vm.Key("LEFT"); stage();
-    assert(text(0, true) == "< 60% >" && text(1, true) == "< SSAA >");
+    assert(text(0, true) == "< 55% >" && text(1, true) == "< SSAA >");
     assert(app::MenuOpen() && options.anti_aliasing == 4 && saves == 6);
     apt_vm.Key("MENUPAGEBACK"); stage();
-    assert(!app::MenuOpen() && settings.render_percent == 60 && options.anti_aliasing == 4 && saves == 6);
+    assert(!app::MenuOpen() && settings.render_percent == 55 && options.anti_aliasing == 4 && saves == 6);
     assert(apt_vm.Components() == 0);
     assert(apt_vm.Path("gFM.m_arrItems") == old_items && apt_vm.Path("gEH.m_LocalEventHandler") == old_handler);
     assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2 && apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
@@ -265,9 +266,20 @@ static void CheckGraphics() {
     assert(!app::MenuOpen() && options.anti_aliasing == 3 && saves == 7);
     select(2); stage(); stage();
     apt_vm.Key("RIGHT"); apt_vm.Key("MENUPAGEBACK"); stage();
-    assert(!app::MenuOpen() && settings.render_percent == 75 && options.anti_aliasing == 3 && saves == 8);
+    assert(!app::MenuOpen() && settings.render_percent == 60 && options.anti_aliasing == 3 && saves == 8);
     assert(settings.fps_cap == 120 && options.dynamic_target_fps == 77);
     assert(apt_vm.Components() == 0 && apt_vm.Path("gFM.m_arrItems") == old_items);
+    select(2); stage(); stage();
+    for (uint32_t expected : {65u, 70u, 75u, 80u, 85u, 90u, 95u, 100u,
+                              125u, 150u, 175u, 200u, 30u, 35u, 40u, 45u, 50u, 55u, 60u}) {
+        apt_vm.Key("RIGHT"); stage();
+        assert(settings.render_percent == expected);
+        assert(text(0, true) == "< " + std::to_string(expected) + "% >");
+    }
+    apt_vm.Key("LEFT"); stage();
+    assert(settings.render_percent == 55);
+    apt_vm.Key("RIGHT"); apt_vm.Key("MENUPAGEBACK"); stage();
+    assert(!app::MenuOpen() && settings.render_percent == 60);
 
     kernel::W32(0x5D817C, 0x5D8C78); kernel::W32(0x5D8C9C, 1);
     for (auto id : {0x1D, 0x1E, 0x1F}) {
@@ -299,8 +311,8 @@ static void CheckGraphics() {
             if (i + 1 < gfx::Count) apt_vm.Key("DOWN");
         }
         stage();
-        assert(text(0).find("60%") != std::string::npos && text(1) == "ANTI-ALIASING   < FXAA >");
-        assert(app::MenuOpen() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 60);
+        assert(text(0).find("55%") != std::string::npos && text(1) == "ANTI-ALIASING   < FXAA >");
+        assert(app::MenuOpen() && saves == 1 && settings.render_percent == 55 && settings.fps_cap == 60);
         assert(options.anti_aliasing == 1 && options.dynamic_target_fps == 77);
         assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
         apt_vm.Method(apt_vm.Path("gFM"), "selectItemByIdx", {int(gfx::AntiAliasing)}); stage();
@@ -310,7 +322,7 @@ static void CheckGraphics() {
         assert(apt_vm.Path("gStdTitle.screen.subtitle").String().starts_with("CANNOT SAVE"));
         save_ok = true;
         apt_vm.Key("LEFT"); stage(); stage();
-        assert(app::MenuOpen() && saves == 2 && settings.render_percent == 60 && settings.fps_cap == 60);
+        assert(app::MenuOpen() && saves == 2 && settings.render_percent == 55 && settings.fps_cap == 60);
         assert(options.anti_aliasing == 1);
         // Exercise every AA mode in each pause menu, including wraparound.
         for (uint32_t expected : {2u, 3u, 4u, 0u, 1u}) {
@@ -332,8 +344,8 @@ static void CheckGraphics() {
     select(game::display::kOpen); stage(); stage();
     assert(app::MenuOpen());
     apt_vm.Key("RIGHT"); stage();
-    assert(settings.render_percent == 60 && saves == 1);
-    kernel::W32(0x5D8C9C, 2); stage(); assert(!app::MenuOpen() && settings.render_percent == 60 && saves == 1);
+    assert(settings.render_percent == 55 && saves == 1);
+    kernel::W32(0x5D8C9C, 2); stage(); assert(!app::MenuOpen() && settings.render_percent == 55 && saves == 1);
     kernel::W32(0x5D8C9C, 1);
     Context(TouchMode::Menu, 0x19, false, true); stage();
     // Restore the normal test context for the remaining layout checks.
@@ -433,8 +445,12 @@ int main(int argc, char** argv) {
     assert(!Poll().analog[6] && Poll().lx > 8000);
     // Exclusive center-screen Crashbreaker tap multiplier: 1st tap -> 2 distinct ON/OFF B edges
     Finger(SDL_EVENT_FINGER_CANCELED, 2, {520, 620});
+    const size_t before_center_tap = Frame().size();
+    input::activity::GamepadUsed(input::activity::SdlSource(1));
     Tap({screen.x * .5f, screen.y * .55f});
+    assert(!input::activity::GamepadActive());
     const auto cb_frame = Frame();
+    assert(cb_frame.size() == before_center_tap);  // No floating text is added by a tap.
     assert(std::all_of(cb_frame.begin(), cb_frame.end(), [](const Quad& q) { return q.mode == 0; }));
     assert(Poll().analog[1] == 255);
     now += 36;
@@ -515,9 +531,16 @@ int main(int argc, char** argv) {
     assert(Poll().lx == 32767);
     ClearAllInputs();
     assert(!Poll().lx);
+    input::activity::GamepadUsed(input::activity::SdlSource(1));
     PadUsed();
     now += 201;
     assert(Frame().empty());
+    assert(!input::TouchActive());
+    input::activity::Removed(input::activity::SdlSource(1));
+    assert(input::TouchActive());
+    Frame();
+    now += 201;
+    assert(!Frame().empty());  // Disconnect restores the touch controls without a tap.
     Tap(Center(Settings));
     assert(Frame().size() > 40);
     input::Pad held{.connected = true, .buttons = 16, .analog = {255}};

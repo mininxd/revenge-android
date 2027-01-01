@@ -109,7 +109,7 @@ AutoGasTarget ComputeAutoGasTarget(const Layout& layout, Point screen);
 struct View {
     Layout layout;
     TouchMode mode = TouchMode::Loading;
-    Point screen{}, stick{}, toolbar{}, cb_tap_pos{};
+    Point screen{}, stick{}, toolbar{};
     std::array<bool, Count> held{};
     Control selected = Count;
     Tool focus = ToolCount;
@@ -120,7 +120,6 @@ struct View {
     bool gas_armed = false;
     float fade = 1;
     float skip = 0;
-    float cb_ripple = 0;
 };
 
 }  // namespace touch
