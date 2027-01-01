@@ -38,6 +38,9 @@ jobs:
       - name: Test display aspect ratios
         run: sh tests/run_aspect_ratio.sh
 
+      - name: Test anti-aliasing sample selection
+        run: sh tests/run_anti_aliasing.sh
+
       - name: Test native display menus and touch controls
         run: |
           git init "$RUNNER_TEMP/menu-sdk"

@@ -4,8 +4,6 @@
 #include <cstdint>
 #include <string>
 
-#include "common/frame_rate.h"
-
 namespace input { struct Pad; }
 
 namespace app {
@@ -16,7 +14,7 @@ bool TrySaveSettings();
 
 namespace graphics {
 
-enum Row { Scale, FrameCap, VSync, Filtering, Logs, Count };
+enum Row { Scale, AntiAliasing, VSync, Filtering, Logs, Count };
 struct Page {
     std::array<uint32_t, Count> values{};
     int selected = Scale;
@@ -26,8 +24,7 @@ struct Page {
     const char* Hint() const;
 };
 inline constexpr const char* kLabels[Count] = {
-    "RENDER SCALE", "FPS CAP", "VSYNC", "ANISOTROPIC FILTERING", "DISPLAY LOGS"};
-inline constexpr uint32_t kFpsCapRefresh = frame_rate::kDisplayRefresh;
+    "RENDER SCALE", "ANTI-ALIASING", "VSYNC", "ANISOTROPIC FILTERING", "DISPLAY LOGS"};
 
 enum class Action { Focus, Left, Right, Back };
 struct Command { Action action; int row = -1; };

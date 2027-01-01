@@ -35,6 +35,7 @@
 
 #include "app/app.h"
 #include "common/aspect.h"
+#include "common/frame_rate.h"
 #include "common/menu.h"
 #include "common/options.h"
 #include "core/log.h"
@@ -52,6 +53,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 #include "surface_sync.h"
+#include "vk_anti_aliasing.h"
 #include "vk_present_perf.h"
 #include "vk_shader.h"
 #include "vk_visibility.h"
@@ -425,7 +427,7 @@ float3 ApplyGamma(float3 c) {
     } else {
         s += "float3 ApplyGamma(float3 c) { return c; }\n";
     }
-    if (use_fxaa && kind != 2u) {
+    if (use_fxaa) {
         s += R"(
 float3 Fxaa(float2 uv) {
     float2 px = src.xy;
@@ -443,11 +445,12 @@ float3 Fxaa(float2 uv) {
     float lb = Luma(b);
     return lb < lo || lb > hi ? a : b;
 }
-float3 Frame(float2 uv) { return ApplyGamma(Fxaa(uv)); }
+float3 FrameSample(float2 uv) { return Fxaa(uv); }
 )";
     } else {
-        s += "float3 Frame(float2 uv) { return ApplyGamma(Fetch(uv)); }\n";
+        s += "float3 FrameSample(float2 uv) { return Fetch(uv); }\n";
     }
+    s += "float3 Frame(float2 uv) { return ApplyGamma(FrameSample(uv)); }\n";
 
     if (kind == 0u) {
         s += "float4 psmain(O i) : SV_Target { return float4(Frame(i.uv), 1.0); }\n";
@@ -471,9 +474,9 @@ float4 psmain(O i) : SV_Target {
     } else if (kind == 2u) {
         s += R"(
 float4 psmain(O i) : SV_Target {
-    float3 c = Fetch(i.uv);
-    float3 n = Fetch(i.uv - float2(0.0, src.y)), sv = Fetch(i.uv + float2(0.0, src.y));
-    float3 w = Fetch(i.uv - float2(src.x, 0.0)), e = Fetch(i.uv + float2(src.x, 0.0));
+    float3 c = FrameSample(i.uv);
+    float3 n = FrameSample(i.uv - float2(0.0, src.y)), sv = FrameSample(i.uv + float2(0.0, src.y));
+    float3 w = FrameSample(i.uv - float2(src.x, 0.0)), e = FrameSample(i.uv + float2(src.x, 0.0));
     float3 lo = min(c, min(min(n, sv), min(w, e))), hi = max(c, max(max(n, sv), max(w, e)));
     float3 amp = sqrt(saturate(min(lo, 1.0 - hi) / max(hi, 1e-4)));
     return float4(ApplyGamma(saturate(c + (4.0 * c - n - sv - w - e) * amp * 0.35)), 1.0);
@@ -530,9 +533,9 @@ float4 psmain(O i) : SV_Target {
     uv.x += (Noise(float2(row, floor(t * 30.0))) - 0.5) * (0.0015 + band * 0.006);
     float off = src.x * 2.5;
     float3 c;
-    c.r = Fetch(uv + float2(off, 0.0)).r;
-    c.g = Fetch(uv).g;
-    c.b = Fetch(uv - float2(off, 0.0)).b;
+    c.r = FrameSample(uv + float2(off, 0.0)).r;
+    c.g = FrameSample(uv).g;
+    c.b = FrameSample(uv - float2(off, 0.0)).b;
     c = ApplyGamma(c);
     c = lerp(Luma(c), c, 0.8) * 0.95 + 0.03;
     c += (Noise(i.p.xy + frac(t) * 173.0) - 0.5) * 0.06;
@@ -3668,14 +3671,15 @@ bool VulkanBackend::CreateDevice() {
     color_mip_blit_ok_ = (fp.optimalTilingFeatures & kColorMipFeat) == kColorMipFeat;
     msaa_caps_ = props_.limits.framebufferColorSampleCounts & props_.limits.framebufferDepthSampleCounts;
     VkImageFormatProperties ifp{};
-    if (vkGetPhysicalDeviceImageFormatProperties(pd_, depth_fmt_, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
-                                               VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, 0, &ifp) == VK_SUCCESS) {
-        msaa_caps_ &= ifp.sampleCounts;
-    }
-    if (vkGetPhysicalDeviceImageFormatProperties(pd_, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_TYPE_2D,
-                                               VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                                               0, &ifp) == VK_SUCCESS) {
-        msaa_caps_ &= ifp.sampleCounts;
+    for (const VkFormat fmt : {depth_fmt_, color_fmt_, VK_FORMAT_R16G16B16A16_SFLOAT}) {
+        const VkImageUsageFlags usage = fmt == depth_fmt_ ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                                         : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (vkGetPhysicalDeviceImageFormatProperties(pd_, fmt, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                   usage, 0, &ifp) == VK_SUCCESS) {
+            msaa_caps_ &= ifp.sampleCounts;
+        } else {
+            msaa_caps_ = VK_SAMPLE_COUNT_1_BIT;
+        }
     }
     if (vkGetPhysicalDeviceImageFormatProperties(pd_, depth_fmt_, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
                                                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -3690,9 +3694,8 @@ bool VulkanBackend::CreateDevice() {
 }
 
 VkSampleCountFlagBits VulkanBackend::DesiredMsaaSamples() const {
-    const uint32_t aa = game::Opt().anti_aliasing;
-    if ((aa == 2 || aa == 3) && (msaa_caps_ & VK_SAMPLE_COUNT_2_BIT)) return VK_SAMPLE_COUNT_2_BIT;
-    return VK_SAMPLE_COUNT_1_BIT;
+    static_assert(VK_SAMPLE_COUNT_1_BIT == 1u && VK_SAMPLE_COUNT_2_BIT == 2u && VK_SAMPLE_COUNT_4_BIT == 4u);
+    return VkSampleCountFlagBits(aa::SelectMsaaSamples(game::Opt().anti_aliasing, msaa_caps_));
 }
 
 bool VulkanBackend::CreateSwapchain() {

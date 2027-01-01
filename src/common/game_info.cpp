@@ -36,6 +36,7 @@ void Load(const void* table) {
     o.fps_counter = t["fps_counter"].value_or(o.fps_counter);
     o.display_logs = std::min<uint32_t>(t["display_logs"].value_or(o.display_logs), 3u);
     o.present_mode = std::min<uint32_t>(t["present_mode"].value_or(o.present_mode), 6u);
+    o.anti_aliasing = std::min<uint32_t>(t["anti_aliasing"].value_or(o.anti_aliasing), 4u);
     o.audio_output = t["audio_output"].value_or(o.audio_output);
     o.audio_engine = t["audio_engine"].value_or(o.audio_engine);
     o.left_sensitivity = float(t["left_stick_sensitivity"].value_or(double(o.left_sensitivity)));
@@ -59,6 +60,7 @@ void Save(void* table) {
     t.insert("fps_counter", o.fps_counter);
     t.insert("display_logs", o.display_logs);
     t.insert("present_mode", o.present_mode);
+    t.insert("anti_aliasing", o.anti_aliasing);
     t.insert("audio_output", o.audio_output);
     t.insert("audio_engine", o.audio_engine);
     t.insert("left_stick_sensitivity", double(o.left_sensitivity));
@@ -90,6 +92,7 @@ const GameInfo kGame{
         {"fps_counter", &game::Opt().fps_counter, nullptr},
         {"display_logs", nullptr, &game::Opt().display_logs},
         {"present_mode", nullptr, &game::Opt().present_mode},
+        {"anti_aliasing", nullptr, &game::Opt().anti_aliasing},
         {"audio_output", nullptr, &game::Opt().audio_output},
         {"audio_engine", nullptr, &game::Opt().audio_engine},
     },

@@ -200,6 +200,7 @@ static void CheckGraphics() {
     auto& options = game::Opt();
     settings.render_percent = 50; settings.fps_cap = 120;
     settings.vsync = false; settings.aniso = 0;
+    options.anti_aliasing = 0; options.dynamic_target_fps = 77;
     options.display_logs = 0; options.present_mode = 2; options.touch_controls = true;
     save_ok = true; saves = 0;
     kernel::W32(0x46D408, 0x10000);
@@ -211,11 +212,11 @@ static void CheckGraphics() {
         assert(ctx.esp == 0x50014 && ctx.eax == 0);
     };
     apt_vm.select = select;
-    auto stage = [] {
+    auto stage = [](bool finish = true) {
         X86Context ctx{}; ctx.esp = 0x40000;
         sub_00246C15(ctx, memory.data());
         assert(ctx.esp == 0x40004 && ctx.eax == 123);
-        gfx::EndFrame();
+        if (finish) gfx::EndFrame();
         apt_vm.LoadComponents();
     };
     auto text = [](int row, bool sub = false) {
@@ -231,30 +232,47 @@ static void CheckGraphics() {
     const auto old_items = apt_vm.Path("gFM.m_arrItems"), old_handler = apt_vm.Path("gEH.m_LocalEventHandler");
     select(2); stage(); stage();
     assert(app::MenuOpen() && text(0) == "RENDER SCALE" && text(0, true) == "< 50% >" && saves == 0);
-    // Preserve a higher limit when opening or editing another row.
-    assert(text(1, true) == "< 120 FPS >" && settings.fps_cap == 120);
-    assert(apt_vm.Path("gFM.m_nInputs").Number() == gfx::Count);
+    assert(text(1) == "ANTI-ALIASING" && text(1, true) == "< OFF >");
+    for (int i = 0; i < gfx::Count; ++i) assert(text(i).find("FPS CAP") == std::string::npos);
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == double(gfx::Count));
     assert(!apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
     assert(!Frame().empty()); // native menus retain the virtual controller
-    apt_vm.Key("RIGHT"); apt_vm.Key("DOWN"); apt_vm.Key("LEFT"); stage();
-    assert(settings.fps_cap == 90 && text(1, true) == "< 90 FPS >");
-    apt_vm.Key("LEFT"); apt_vm.Key("LEFT"); stage();
-    assert(text(0, true) == "< 60% >" && text(1, true) == "< 30 FPS >");
-    assert(app::MenuOpen() && settings.render_percent == 60 && settings.fps_cap == 30 && saves == 2);
+    apt_vm.Key("RIGHT"); apt_vm.Key("DOWN"); apt_vm.Key("RIGHT"); stage(false);
+    // Renderer settings change only after the previous GPU frame has finished.
+    assert(settings.render_percent == 50 && options.anti_aliasing == 0 && saves == 0);
+    assert(gfx::ChangesPending());
+    gfx::EndFrame();
+    assert(settings.render_percent == 60 && options.anti_aliasing == 1 && saves == 1);
+    assert(text(1, true) == "< FXAA >");
+    const char* aa_names[] = {"< OFF >", "< FXAA >", "< MSAA 2X >", "< MSAA 4X >", "< SSAA >"};
+    for (uint32_t expected : {2u, 3u, 4u, 0u}) {
+        apt_vm.Key("RIGHT"); stage();
+        assert(options.anti_aliasing == expected && text(1, true) == aa_names[expected]);
+        assert(settings.fps_cap == 120 && options.dynamic_target_fps == 77);
+    }
+    apt_vm.Key("LEFT"); stage();
+    assert(text(0, true) == "< 60% >" && text(1, true) == "< SSAA >");
+    assert(app::MenuOpen() && options.anti_aliasing == 4 && saves == 6);
     apt_vm.Key("MENUPAGEBACK"); stage();
-    assert(!app::MenuOpen() && settings.render_percent == 60 && settings.fps_cap == 30 && saves == 2);
+    assert(!app::MenuOpen() && settings.render_percent == 60 && options.anti_aliasing == 4 && saves == 6);
     assert(apt_vm.Components() == 0);
     assert(apt_vm.Path("gFM.m_arrItems") == old_items && apt_vm.Path("gEH.m_LocalEventHandler") == old_handler);
     assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2 && apt_vm.Path("gMainScreen.btnOnline._visible").Bool());
-    // An edit and Back arriving together still apply and persist that edit.
+    // An AA edit and Back arriving together still apply and persist that edit.
+    select(2); stage(); stage();
+    assert(text(1, true) == "< SSAA >");
+    apt_vm.Key("DOWN"); apt_vm.Key("LEFT"); apt_vm.Key("MENUPAGEBACK"); stage();
+    assert(!app::MenuOpen() && options.anti_aliasing == 3 && saves == 7);
     select(2); stage(); stage();
     apt_vm.Key("RIGHT"); apt_vm.Key("MENUPAGEBACK"); stage();
-    assert(!app::MenuOpen() && settings.render_percent == 75 && settings.fps_cap == 30 && saves == 3);
+    assert(!app::MenuOpen() && settings.render_percent == 75 && options.anti_aliasing == 3 && saves == 8);
+    assert(settings.fps_cap == 120 && options.dynamic_target_fps == 77);
     assert(apt_vm.Components() == 0 && apt_vm.Path("gFM.m_arrItems") == old_items);
 
     kernel::W32(0x5D817C, 0x5D8C78); kernel::W32(0x5D8C9C, 1);
     for (auto id : {0x1D, 0x1E, 0x1F}) {
         settings.render_percent = 50; settings.fps_cap = 60; settings.vsync = false; settings.aniso = 0;
+        options.anti_aliasing = 0;
         options.display_logs = 0; options.fps_counter = false; saves = 0;
         const bool multiplayer = id == 0x1E;
         Context(TouchMode::Menu, id, false, true, false, true);
@@ -275,30 +293,40 @@ static void CheckGraphics() {
         apt_vm.Method(apt_vm.Path("gFM"), "handleDefaultInputs", {apt_vm.Path("INPUTCODE.MENUPAGEFORWARD")});
         stage(); stage();
         assert(app::MenuOpen() && text(0).find("50%") != std::string::npos);
-        assert(apt_vm.Path("gFM.m_nInputs").Number() == gfx::Count);
+        assert(apt_vm.Path("gFM.m_nInputs").Number() == double(gfx::Count));
         for (int i = 0; i < gfx::Count; ++i) {
             apt_vm.Key("RIGHT");
             if (i + 1 < gfx::Count) apt_vm.Key("DOWN");
         }
         stage();
-        assert(text(0).find("60%") != std::string::npos && text(1).find("90 FPS") != std::string::npos);
-        assert(app::MenuOpen() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 90);
+        assert(text(0).find("60%") != std::string::npos && text(1) == "ANTI-ALIASING   < FXAA >");
+        assert(app::MenuOpen() && saves == 1 && settings.render_percent == 60 && settings.fps_cap == 60);
+        assert(options.anti_aliasing == 1 && options.dynamic_target_fps == 77);
         assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
+        apt_vm.Method(apt_vm.Path("gFM"), "selectItemByIdx", {int(gfx::AntiAliasing)}); stage();
         save_ok = false;
         apt_vm.Key("RIGHT"); stage(); stage();
-        assert(app::MenuOpen() && settings.fps_cap == 90 && options.display_logs == 2 && saves == 1);
+        assert(app::MenuOpen() && settings.fps_cap == 60 && options.anti_aliasing == 2 && saves == 1);
         assert(apt_vm.Path("gStdTitle.screen.subtitle").String().starts_with("CANNOT SAVE"));
         save_ok = true;
         apt_vm.Key("LEFT"); stage(); stage();
-        assert(app::MenuOpen() && saves == 2 && settings.render_percent == 60 && settings.fps_cap == 90);
+        assert(app::MenuOpen() && saves == 2 && settings.render_percent == 60 && settings.fps_cap == 60);
+        assert(options.anti_aliasing == 1);
+        // Exercise every AA mode in each pause menu, including wraparound.
+        for (uint32_t expected : {2u, 3u, 4u, 0u, 1u}) {
+            apt_vm.Key("RIGHT"); stage();
+            assert(options.anti_aliasing == expected);
+            assert(text(1) == std::string("ANTI-ALIASING   ") + aa_names[expected]);
+            assert(settings.fps_cap == 60 && options.dynamic_target_fps == 77);
+        }
         apt_vm.Key("MENUPAGEBACK"); stage();
-        assert(!app::MenuOpen() && saves == 2);
+        assert(!app::MenuOpen() && saves == 7);
         assert(settings.vsync && settings.aniso == 2 && options.display_logs == 1 && options.fps_counter);
-        assert(options.touch_controls && options.present_mode == 2 && options.dynamic_target_fps == 90);
+        assert(options.touch_controls && options.present_mode == 2 && options.dynamic_target_fps == 77);
         assert(apt_vm.Path("gFM.m_arrItems") == original && apt_vm.Path("gFM.m_selectedItemIdx").Number() == 2);
         assert(apt_vm.Path("gMainScreen.revengeDisplayButton._visible").Bool());
         settings.render_percent = 50; settings.fps_cap = 60; settings.vsync = false; settings.aniso = 0;
-        options.display_logs = 0; saves = 0;
+        options.anti_aliasing = 0; options.display_logs = 0; saves = 0;
     }
     // A forced transition preserves live edits without restoring focus into a new screen.
     select(game::display::kOpen); stage(); stage();

@@ -15,11 +15,12 @@ namespace graphics {
 namespace {
 
 constexpr uint32_t kScales[] = {30, 50, 60, 75, 100, 125, 150, 175, 200};
-constexpr uint32_t kCaps[] = {30, 60, 90, 120, 144, 165, 240, kFpsCapRefresh, 0};
+constexpr uint32_t kAntiAliasing[] = {0, 1, 2, 3, 4};
 constexpr uint32_t kSync[] = {0, 1};
 constexpr uint32_t kFilters[] = {0, 2, 4, 8, 16};
 constexpr uint32_t kLogs[] = {0, 1, 2, 3};
-constexpr std::span<const uint32_t> kChoices[Count] = {kScales, kCaps, kSync, kFilters, kLogs};
+constexpr std::span<const uint32_t> kChoices[Count] = {kScales, kAntiAliasing, kSync, kFilters, kLogs};
+constexpr const char* kAntiAliasingNames[] = {"OFF", "FXAA", "MSAA 2X", "MSAA 4X", "SSAA"};
 constexpr const char* kLogNames[] = {"OFF", "COMPACT", "FULL", "DEBUG"};
 
 std::atomic<bool> open{false};
@@ -32,21 +33,20 @@ std::vector<Command> commands;
 
 Page Current() {
     const auto& s = Get();
-    const uint32_t cap = s.fps_cap == kFpsCapRefresh ? kFpsCapRefresh
-                                                  : frame_rate::ResolveCap(s.fps_cap, 60.0f);
-    return {{s.render_percent, cap, uint32_t(s.vsync), s.aniso, std::min(game::Opt().display_logs, 3u)}};
+    const auto& o = game::Opt();
+    return {{s.render_percent, std::min(o.anti_aliasing, 4u), uint32_t(s.vsync),
+             s.aniso, std::min(o.display_logs, 3u)}};
 }
 
 void Apply(const Page& settings) {
     auto& s = Get();
     auto& o = game::Opt();
     s.render_percent = settings.values[Scale];
-    s.fps_cap = settings.values[FrameCap];
+    o.anti_aliasing = settings.values[AntiAliasing];
     s.vsync = settings.values[VSync] != 0;
     s.aniso = settings.values[Filtering];
     o.display_logs = settings.values[Logs];
     o.fps_counter = o.display_logs != 0;
-    if (s.fps_cap >= 30) o.dynamic_target_fps = s.fps_cap;
 }
 
 void Close() {
@@ -88,10 +88,7 @@ std::string Page::Value(int row) const {
     const uint32_t v = values[row];
     switch (row) {
         case Scale: return std::to_string(v) + "%";
-        case FrameCap:
-            if (v == kFpsCapRefresh) return "DISPLAY REFRESH";
-            if (!v) return "UNLIMITED";
-            return std::to_string(v) + " FPS";
+        case AntiAliasing: return kAntiAliasingNames[std::min(v, 4u)];
         case VSync: return v ? "ON" : "OFF";
         case Filtering: return v ? std::to_string(v) + "X" : "OFF";
         case Logs: return kLogNames[v];
@@ -103,7 +100,7 @@ const char* Page::Hint() const {
     if (save_error) return "CANNOT SAVE SETTINGS. CHANGES REMAIN ACTIVE FOR THIS SESSION.";
     constexpr const char* hints[Count] = {
         "LOWER FOR SMOOTHER PLAY OR RAISE FOR MORE DETAIL.",
-        "ABOVE 60 FPS IS EXPERIMENTAL. PHYSICS STAYS AT ITS ORIGINAL TICK RATE.",
+        "SMOOTH EDGES. HIGHER QUALITY USES MORE GPU POWER.",
         "SYNC FRAMES TO THE DISPLAY TO REDUCE TEARING.",
         "KEEP ROAD TEXTURES SHARP IN THE DISTANCE.",
         "SHOW FRAME RATE AND PERFORMANCE DURING PLAY."};

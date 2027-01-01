@@ -22,7 +22,7 @@ struct Options {
     uint32_t reflections = 1;
     bool debug_logging = true;
     bool verbose_logs = false;
-    uint32_t anti_aliasing = 0;
+    uint32_t anti_aliasing = 0;   // 0 Off, 1 FXAA, 2 MSAA 2x, 3 MSAA 4x, 4 SSAA
     uint32_t volumetric = 0;
     uint32_t draw_distance = 1;
     uint32_t button_style = 0;    // 0 Xbox
