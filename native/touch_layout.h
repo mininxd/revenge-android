@@ -54,7 +54,7 @@ inline constexpr Button buttons[Count] = {
     {"gas", "gas", "Gas", uint8_t(kRT | kA), 0, {.911f, .691f, .232f}, 84.f / 156},
     {"brake", "brake", "Brake", kLT, 0, {.8f, .775f, .13f}, 84.f / 108},
     {"brake_tap", "handbrake", "Brake tap (LT)", kLT, 0, {.925f, .325f, .086f, true}, 1, true},
-    {"boost", "nos", "Boost / Launch", kA, 0, {.8f, .525f, .0917355f}},
+    {"boost", "nos", "Boost / Launch", kA, 0, {.8f, .525f, .0917355f}, 1, true},
     {"crashbreaker", "crashbreaker", "B", kB, 0, {.5f, .775f, .1089f}},
     {"pause", "pause", "Pause", 0, kStart, {.05f, .1f, .064f}},
     {"camera", "camera", "Camera", kY, 0, {.15f, .1f, .064f}, 1, true},
