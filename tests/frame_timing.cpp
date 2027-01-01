@@ -173,6 +173,36 @@ static void CheckChangesAndStalls() {
     assert(ticks >= 59 && ticks <= 61);
 }
 
+static void CheckFixedGameplay() {
+    uint8_t* base = memory.data();
+    for (unsigned variant = 0; variant < 6; ++variant) {
+        Reset();
+        X86_MEM32(kTimer) = 0;
+        X86_MEM32(kMain + 0x5B2A0) = 3;
+        X86_MEM32(kMain + 0x5B2C0) = 5;
+        X86_MEM32(kMain + 0x5B278) = 0x516408;
+        X86_MEM32(kMain + 0x5B284) = UINT32_MAX;
+        if (variant == 1) X86_MEM32(kMain + 0x5B2A0) = 0; // explicit fixed-step override
+        if (variant == 2) X86_MEM32(kMain + 0x5B2C0) = 6; // loading
+        if (variant == 3) X86_MEM32(kMain + 0x5B278) = 0x5163D8; // frontend
+        if (variant == 4) X86_MEM32(kMain + 0x5B284) = 0; // pause
+        if (variant == 5) X86_MEM8(kTimer + 0x34) = 1; // forced advancement
+        uint32_t ticks = 0;
+        for (unsigned frame = 0; frame < 1440; ++frame) {
+            const auto count = Frame(kStep / 2);
+            assert(X86_MEM32(kTimer) == 0); // scheduler conversion never leaks to game state
+            if (frame >= 240) ticks += count;
+        }
+        if (variant == 0) {
+            assert(game::timing::HighRefreshActive());
+            assert(ticks >= 599 && ticks <= 601);
+        } else {
+            assert(!game::timing::HighRefreshActive());
+            assert(ticks == 1200);
+        }
+    }
+}
+
 static void CheckCaps() {
     using namespace app::frame_rate;
     assert(ResolveCap(1, 143.8f) == 144);
@@ -197,7 +227,9 @@ static void CheckCaps() {
         assert(EffectiveCap(cap, 0x80000000u, true) == cap);
         assert(EffectiveCap(cap, 1, false) == (cap ? std::min(cap, 60u) : 60u));
         for (uint32_t interval : {2u, 3u, 4u, 0x80000002u, 0x80000003u, 0x80000004u}) {
-            assert(EffectiveCap(cap, interval, true) == GuestCap(interval));
+            assert(EffectiveCap(cap, interval, true) == cap);
+            assert(EffectiveCap(cap, interval, false) ==
+                   (cap ? std::min(cap, GuestCap(interval)) : GuestCap(interval)));
         }
     }
 }
@@ -207,5 +239,6 @@ int main() {
     CheckRates();
     CheckGuards();
     CheckChangesAndStalls();
+    CheckFixedGameplay();
     std::puts("frame timing: passed");
 }

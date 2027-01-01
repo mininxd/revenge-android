@@ -2,8 +2,8 @@
 
 namespace game::timing {
 
-// True only after the race's elapsed-time scheduler accepted zero-tick frames.
-// The swap path keeps its original cap everywhere else.
+// True after the race scheduler accepted elapsed-time, zero-tick frames.
+// Console vblank divisors no longer constrain rendering on that path.
 bool HighRefreshActive();
 
 }  // namespace game::timing

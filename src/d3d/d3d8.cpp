@@ -780,6 +780,9 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         if (previous_cap != eff_cap) {
             LOGI("d3d: presentation interval %08X -> cap %u fps (user=%u, independent simulation=%d)",
                  pi, eff_cap, user_cap, independent_simulation ? 1 : 0);
+            LOGI("game scheduler: mode=%u override=%u forced=%u next_ticks=%u phase=%u",
+                 R32(0x549040), R32(0x5491A0), R32(0x549074) & 0xFFu,
+                 R32(0x5491B4), R32(0x5491C0));
         }
         if (g_backend) {
             g_backend->Present(SurfaceOf(g_buffers[1]));

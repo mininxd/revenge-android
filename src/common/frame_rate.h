@@ -44,8 +44,10 @@ inline uint32_t GuestCap(uint32_t interval) {
 
 inline uint32_t EffectiveCap(uint32_t resolved_cap, uint32_t interval, bool independent_simulation) {
     const uint32_t guest = GuestCap(interval);
-    // Retain the title's deliberate half/third/quarter-rate presentation paths.
-    if (independent_simulation && guest == 60) return resolved_cap;
+    // A console presentation interval only describes how many 60 Hz vblanks
+    // separate swaps. Once physics is driven by elapsed time, it must not
+    // reintroduce a 30/20/15 FPS render limit.
+    if (independent_simulation) return resolved_cap;
     return resolved_cap ? std::min(resolved_cap, guest) : guest;
 }
 

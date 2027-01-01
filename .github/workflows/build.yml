@@ -48,6 +48,7 @@ jobs:
           git clone --depth 1 --branch v2.4.1 https://github.com/sammycage/lunasvg.git "$RUNNER_TEMP/menu-luna"
           SDK="$RUNNER_TEMP/menu-sdk" SDL_DIR="$RUNNER_TEMP/menu-sdl" LUNASVG_DIR="$RUNNER_TEMP/menu-luna" sh tests/run_touch_controls.sh
           SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_frame_timing.sh
+          SDK="$RUNNER_TEMP/menu-sdk" sh tests/run_game_loop_timing.sh
 
       - name: Install Android SDK Packages
         run: |
