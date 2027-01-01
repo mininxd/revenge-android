@@ -7,9 +7,7 @@
 #include "game/draw_context.h"
 #include "game/guest_mem_safe.h"
 
-namespace d3d {
 void EndImmediate(X86Context& ctx, uint8_t* base);
-}
 
 X86_EXTERN_FUNC(__imp__sub_0006C9A0);
 X86_EXTERN_FUNC(__imp__sub_001CE850);
@@ -49,7 +47,7 @@ void DrainUi(const X86Context& caller, uint8_t* base) {
         X86_PUSH32(0);
         __imp__sub_001CEA50(ctx, base);
     }
-    d3d::EndImmediate(ctx, base);
+    EndImmediate(ctx, base);
 }
 
 void RenderComponent(X86Context& ctx, uint8_t* base, X86Func* original) {

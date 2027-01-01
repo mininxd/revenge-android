@@ -44,10 +44,8 @@ X86_EXTERN_FUNC(__imp__sub_001CE580);
 CALLBACKS(DECLARE_CALLBACK)
 #undef DECLARE_CALLBACK
 
-namespace d3d {
 void EndImmediate(X86Context&, uint8_t*) {
     events.push_back({'W', game::ui_layout::HudAnchor()});
-}
 }
 
 X86_FUNC(__imp__sub_001CEA50) {
