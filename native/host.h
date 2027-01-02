@@ -61,7 +61,7 @@ struct DisplayLogsSnapshot {
     uint32_t render_pct = 100;
     uint32_t render_w = 0;
     uint32_t render_h = 0;
-    const char* app_version = "1.1";
+    const char* app_version = "1.2";
     uint32_t fps_cap = 60;
     float display_hz = 60.0f;
     const char* build_commit = "";

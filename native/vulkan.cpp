@@ -1220,6 +1220,7 @@ struct StaticBuf {
 struct Target {
     Image img;
     Image msaa;                   // optional MSAA 2x/4x companion image resolved directly into img
+    TextureDesc guest;            // guest view whose pixels the host images contain
     bool depth = false;
     uint32_t gw = 0, gh = 0, w = 0, h = 0;
     uint32_t data = 0, bytes = 0;
@@ -1626,6 +1627,44 @@ TexKind TextureKind(const TextureDesc& d) {
     if (d.cube) return kTexCube;
     if (d.depth > 1) return kTex3D;
     return kTex2D;
+}
+
+// Surface levels and their parent textures can use linear/swizzled names for
+// the same pixels. Host format alone is insufficient: most Xbox formats decode
+// to BGRA8, including unrelated colour, alpha and luminance textures.
+uint32_t TargetPixelFormat(uint32_t format) {
+    switch (format) {
+        case 0x10: return 0x02;  // A1R5G5B5
+        case 0x11: return 0x05;  // R5G6B5
+        case 0x12: return 0x06;  // A8R8G8B8
+        case 0x13: return 0x00;  // L8
+        case 0x16: return 0x29;  // R8B8
+        case 0x1B: return 0x01;  // AL8
+        case 0x1C: return 0x03;  // X1R5G5B5
+        case 0x1D: return 0x04;  // A4R4G4B4
+        case 0x1E: return 0x07;  // X8R8G8B8
+        case 0x1F: return 0x19;  // A8
+        case 0x20: return 0x1A;  // A8L8
+        case 0x2E: return 0x2A;  // D24S8
+        case 0x2F: return 0x2B;  // F24S8
+        case 0x30: return 0x2C;  // D16
+        case 0x31: return 0x2D;  // F16
+        case 0x35: return 0x32;  // L16
+        case 0x36: return 0x33;  // V16U16
+        case 0x37: return 0x27;  // L6V5U5
+        case 0x3D: return 0x38;  // R5G5B5A1
+        case 0x3E: return 0x39;  // R4G4B4A4
+        case 0x3F: return 0x3A;  // A8B8G8R8
+        case 0x40: return 0x3B;  // B8G8R8A8
+        case 0x41: return 0x3C;  // R8G8B8A8
+        default: return format;
+    }
+}
+
+bool SameTarget(const Target& t, const TextureDesc& d) {
+    return t.gw == d.width && t.gh == d.height &&
+           TargetPixelFormat(t.guest.format) == TargetPixelFormat(d.format) &&
+           (!t.guest.linear || !d.linear || t.guest.pitch == d.pitch);
 }
 
 bool SameTexture(const Tex& tx, const TextureDesc& d) {
@@ -5624,11 +5663,10 @@ VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures&
 // ---- targets
 
 Target* VulkanBackend::FindTarget(const Surface& s, bool depth) {
-    if (!s.header) return nullptr;
-    uint32_t data = mem::VirtualFromPhysical(s.data), gw, gh;
-    SurfaceSize(s, gw, gh);
-    auto it = targets_.find(TargetMapKey(data, depth));
-    if (it == targets_.end() || it->second.gw != gw || it->second.gh != gh) return nullptr;
+    TextureDesc d;
+    if (!DescribeSurface(s, d)) return nullptr;
+    auto it = targets_.find(TargetMapKey(mem::VirtualFromPhysical(s.data), depth));
+    if (it == targets_.end() || !SameTarget(it->second, d)) return nullptr;
     return &it->second;
 }
 
@@ -5649,14 +5687,15 @@ void VulkanBackend::ReleaseTarget(std::unordered_map<uint64_t, Target>::iterator
 }
 
 Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
-    if (!s.header) return nullptr;
-    uint32_t data = mem::VirtualFromPhysical(s.data), gw, gh;
-    SurfaceSize(s, gw, gh);
+    TextureDesc d;
+    if (!DescribeSurface(s, d)) return nullptr;
+    uint32_t data = mem::VirtualFromPhysical(s.data), gw = d.width, gh = d.height;
     uint64_t key = TargetMapKey(data, depth);
     auto it = targets_.find(key);
-    if (it != targets_.end() && it->second.gw == gw && it->second.gh == gh) return &it->second;
+    if (it != targets_.end() && SameTarget(it->second, d)) return &it->second;
     if (it != targets_.end()) ReleaseTarget(it);
     Target t;
+    t.guest = d;
     t.depth = depth;
     t.gw = gw;
     t.gh = gh;
@@ -6438,8 +6477,7 @@ VkImageView VulkanBackend::BindTargetCubeTexture(int stage, const TextureDesc& d
     bool any_found = false;
     for (uint32_t f = 0; f < 6; ++f) {
         auto tit = targets_.find(TargetMapKey(d.data + f * face_stride, false));
-        if (tit != targets_.end() && tit->second.drawn && !tit->second.depth &&
-            tit->second.gw == d.width && tit->second.gh == d.height) {
+        if (tit != targets_.end() && tit->second.drawn && !tit->second.depth && SameTarget(tit->second, d)) {
             face_targets[f] = &tit->second;
             any_found = true;
         }
@@ -6597,8 +6635,11 @@ VkImageView VulkanBackend::BindTexture(const State& s, int stage, DrawTextures& 
     info.kind = TextureKind(d);
     info.rect = d.linear;
     auto tit = targets_.find(TargetMapKey(d.data, fi.depth));
-    if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed)
-        return BindTargetTexture(s, stage, d, tit->second, true, stages);
+    if (tit != targets_.end() && !d.cube && d.depth == 1 && !fi.compressed) {
+        if (SameTarget(tit->second, d)) return BindTargetTexture(s, stage, d, tit->second, true, stages);
+        LOG_FIRST(12, "vulkan: recycled target %08X: cached %ux%u fmt=0x%X, texture %ux%u fmt=0x%X",
+                  d.data, tit->second.gw, tit->second.gh, tit->second.guest.format, d.width, d.height, d.format);
+    }
     if (d.cube && !fi.depth && !fi.compressed) {
         VkImageView cv = BindTargetCubeTexture(stage, d, fi, stages);
         static std::unordered_set<uint32_t> s_cube_seen;

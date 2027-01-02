@@ -327,7 +327,7 @@ void DrawDisplayLogs(const View& v, uint32_t mode, bool touch_visible, std::vect
     } else {
         std::snprintf(vert_buf, sizeof(vert_buf), "%llu", (unsigned long long)snap.vertices);
     }
-    const char* app_ver = (snap.app_version && snap.app_version[0]) ? snap.app_version : "1.1";
+    const char* app_ver = (snap.app_version && snap.app_version[0]) ? snap.app_version : "1.2";
     char cap_buf[24] = {};
     if (snap.fps_cap) std::snprintf(cap_buf, sizeof(cap_buf), "%u", snap.fps_cap);
     else std::snprintf(cap_buf, sizeof(cap_buf), "Unlimited");
