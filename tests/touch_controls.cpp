@@ -401,7 +401,7 @@ static void CheckDriverDetails() {
     assert(apt_vm.Components() == 1 + kCount && apt_vm.Path("gFM.m_arrItems") == original);
     apt_vm.LoadComponents(); stage();
     assert(apt_vm.Path("gFM.m_nInputs").Number() == kCount);
-    assert(apt_vm.Path("gStdTitle.screen.title").String() == "Hello World");
+    assert(apt_vm.Path("gStdTitle.screen.title").String() == "Cheats");
     assert(!Get(entry, "_visible").Bool());
     const auto submenu_items = apt_vm.Path("gFM.m_arrItems");
     // A six-item child list must never trigger insertion of the parent entry.

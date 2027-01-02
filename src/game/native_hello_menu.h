@@ -137,7 +137,7 @@ inline void Activate(Script& s) {
         });
     }, {"keyCode", "controllerId"}));
     s.Exec(Call(State(), "refresh"));
-    s.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("Hello World"), S("[Gameplay options]")}));
+    s.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("Cheats"), S("[Gameplay options]")}));
     s.Exec(Call(Focus(), "selectItemByIdx", {I(0)}));
     s.Set(State(), "ready", B(true));
 }
