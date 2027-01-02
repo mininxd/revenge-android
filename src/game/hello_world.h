@@ -5,7 +5,7 @@
 
 namespace game::hello {
 enum class Option {
-    InfiniteNitro, Always4xNitro, StopTimer, Undestructable, AlwaysHighRating, AwesomeRating, Count
+    InfiniteNitro, Always4xNitro, StopTimer, Undestructable, AlwaysHighRating, Count
 };
 inline constexpr int kCount = static_cast<int>(Option::Count);
 inline constexpr int kEvent = 0x7200;

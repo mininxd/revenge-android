@@ -15,7 +15,6 @@ X86_EXTERN_FUNC(__imp__sub_00108690);
 X86_EXTERN_FUNC(__imp__sub_000DF1E0);
 X86_EXTERN_FUNC(__imp__sub_0018F530);
 X86_EXTERN_FUNC(__imp__sub_0018FB50);
-X86_EXTERN_FUNC(__imp__sub_0018E030);
 
 namespace {
 using game::hello::Enabled;
@@ -120,12 +119,20 @@ X86_FUNC(sub_0018E2B0) {
     if (Enabled(Option::StopTimer)) {
         const auto clock = Read32(ctx.esp + 4);
         if (PreviewClock(clock)) {
-            const float now = ReadF32(0x6C2030), elapsed = ReadF32(clock + 0xC);
-            if (std::isfinite(now) && std::isfinite(elapsed) && elapsed >= 0)
-                X86_MEMF32(clock + 0x24) = now - elapsed;
+            const float elapsed = ReadF32(clock + 0xC);
+            const float next = ReadF32(0x6C2030) - ReadF32(clock + 0x24);
+            const float delta = next - elapsed, lap_start = ReadF32(clock + 0x9C);
+            if (std::isfinite(delta) && delta > 0 && std::isfinite(lap_start)) {
+                // The shared elapsed time also drives GO, cinematic bars and
+                // HUD expiration. Freeze only the lap measurement's origin.
+                X86_MEMF32(clock + 0x9C) = lap_start + delta;
+                const float deadline = ReadF32(clock + 0xA0);
+                if (std::isfinite(deadline) && deadline >= 0)
+                    X86_MEMF32(clock + 0xA0) = deadline + delta;
+            }
         }
     }
-    // Route, lap and car updates still execute using the normal simulation clock.
+    // Startup, route, HUD and car updates keep the original elapsed timeline.
     __imp__sub_0018E2B0(ctx, base);
 }
 
@@ -161,10 +168,4 @@ X86_FUNC(sub_0018FB50) {
         for (uint32_t offset : {0x58u, 0x33Cu})
             if (Read8(stunts + offset + 0x14)) HighestTier(base, stunts + offset);
     }
-}
-
-X86_FUNC(sub_0018E030) {
-    // Initialize the event meter at Awesome; subsequent driving keeps its usual scoring.
-    if (ctx.eax == 0x4BC520 && Enabled(Option::AwesomeRating)) ctx.ecx = 3;
-    __imp__sub_0018E030(ctx, base);
 }

@@ -17,7 +17,7 @@ inline Expr Button(int row) { return Member(State(), "button" + std::to_string(r
 
 inline void Label(Script& s, int row, const std::string& value) {
     const char* labels[] = {"INFINITE NITRO", "ALWAYS 4X NITRO", "STOP TIMER",
-                            "UNDESTRUCTABLE", "ALWAYS HIGH RATING", "AWESOME RATING"};
+                            "UNDESTRUCTABLE", "ALWAYS HIGH RATING"};
     const auto text = std::string(labels[row]) + "   < " + value + " >";
     s.Set(Button(row), "m_label", S(text));
     s.Set(Member(Member(Button(row), "text_mc"), "label_txt"), "text", S(text));
@@ -76,7 +76,8 @@ inline void Close(Script& s, bool restore) {
 
 inline void Entry(Script& s) {
     const auto button = Member(Stage(), "revengeHelloWorldButton");
-    Expr loaded = Equal(V("_root.gFM.m_nInputs"), I(6));
+    Expr loaded = Binary(Not(Member(State(), "requested")),
+                         Equal(V("_root.gFM.m_nInputs"), I(6)), 0x10);
     for (const char* name : {"stats_btn", "records_btn", "eatrax_btn",
                              "settings_btn", "extras_btn", "profile_btn"})
         loaded = Binary(loaded, Member(Member(Stage(), name), "m_isLoaded"), 0x10);

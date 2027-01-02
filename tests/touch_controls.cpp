@@ -358,6 +358,7 @@ static void CheckGraphics() {
 static void CheckDriverDetails() {
     using apt_test::Get;
     using namespace game::hello;
+    constexpr uint32_t all_options = (1u << kCount) - 1u;
     for (int row = 0; row < kCount; ++row) Set(row, false);
     auto select = [](int code, uint32_t event = 5, uint32_t type = 2) {
         X86Context ctx{}; ctx.esp = 0x50000;
@@ -397,13 +398,20 @@ static void CheckDriverDetails() {
     for (int i = 0; i < 6; ++i) apt_vm.Key("DOWN");
     assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 6);
     apt_vm.Key("MENUPAGEFORWARD"); stage(false); stage(false);
-    assert(apt_vm.Components() == 7 && apt_vm.Path("gFM.m_arrItems") == original);
+    assert(apt_vm.Components() == 1 + kCount && apt_vm.Path("gFM.m_arrItems") == original);
     apt_vm.LoadComponents(); stage();
     assert(apt_vm.Path("gFM.m_nInputs").Number() == kCount);
     assert(apt_vm.Path("gStdTitle.screen.title").String() == "Hello World");
     assert(!Get(entry, "_visible").Bool());
+    const auto submenu_items = apt_vm.Path("gFM.m_arrItems");
+    // A six-item child list must never trigger insertion of the parent entry.
+    apt_test::Set(apt_vm.Path("gFM"), "m_nInputs", 6);
+    stage();
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == 6 && !Get(entry, "_visible").Bool());
+    assert(!Get(submenu_items, "6").Bool());
+    apt_test::Set(apt_vm.Path("gFM"), "m_nInputs", kCount);
     const char* labels[] = {"INFINITE NITRO", "ALWAYS 4X NITRO", "STOP TIMER",
-                            "UNDESTRUCTABLE", "ALWAYS HIGH RATING", "AWESOME RATING"};
+                            "UNDESTRUCTABLE", "ALWAYS HIGH RATING"};
     for (int row = 0; row < kCount; ++row) {
         assert(text(row) == std::string(labels[row]) + "   < OFF >");
         for (const char* key : {"RIGHT", "RIGHT", "MENUPAGEFORWARD", "MENUPAGEFORWARD2", "LEFT", "LEFT", "RIGHT"}) {
@@ -412,11 +420,16 @@ static void CheckDriverDetails() {
             assert(text(row) == std::string(labels[row]) + (on ? "   < ON >" : "   < OFF >"));
             assert(Snapshot() == ((1u << row) - 1u) + (on ? 1u << row : 0));
             stage();
+            assert(apt_vm.Path("gFM.m_nInputs").Number() == kCount && !Get(entry, "_visible").Bool());
+            assert(apt_vm.Path("gFM.m_arrItems") == submenu_items && apt_vm.Components() == 1 + kCount);
+            assert(!Get(submenu_items, std::to_string(kCount)).Bool());
         }
         assert(Enabled(static_cast<Option>(row)));
         if (row + 1 < kCount) apt_vm.Key("DOWN");
     }
-    assert(Snapshot() == 63);
+    assert(Snapshot() == all_options);
+    apt_vm.Key("DOWN"); stage();
+    assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == kCount - 1);
     apt_vm.Key("MENUPAGEBACK"); stage();
     assert(apt_vm.Components() == 1 && apt_vm.Path("gFM.m_arrItems") == original);
     assert(apt_vm.Path("gEH.m_LocalEventHandler") == handler);
@@ -437,7 +450,7 @@ static void CheckDriverDetails() {
     stage();
     assert(apt_vm.Path("gFM.m_arrItems") == next_items && apt_vm.Path("gEH.m_LocalEventHandler") == next_handler);
     assert(apt_vm.removed == kCount && !Get(hello_state, "items").Bool() && !Get(hello_state, "handler").Bool());
-    assert(select(kEvent) == 0 && Snapshot() == 63); // stale input is consumed outside this screen
+    assert(select(kEvent) == 0 && Snapshot() == all_options); // stale input is consumed outside this screen
     Context(TouchMode::Menu, 0x11, true, true);
     apt_vm.SetupDriverDetails();
     stage(); stage();
@@ -446,7 +459,7 @@ static void CheckDriverDetails() {
         assert(apt_vm.Path("revengeHello.option" + std::to_string(row)).Bool());
     // Ordinary events keep their original handler, including malformed inputs.
     for (int code : {0, 6, kEvent - 1, kEvent + kCount * 2}) assert(select(code) == 456);
-    assert(select(kEvent, 4) == 456 && select(kEvent, 5, 1) == 456 && Snapshot() == 63);
+    assert(select(kEvent, 4) == 456 && select(kEvent, 5, 1) == 456 && Snapshot() == all_options);
     assert(select(kEvent) == 0 && !Enabled(Option::InfiniteNitro) && Enabled(Option::Always4xNitro));
     stage();
     assert(!apt_vm.Path("revengeHello.option0").Bool());

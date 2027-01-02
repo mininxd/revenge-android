@@ -21,8 +21,10 @@ constexpr uint32_t kRacer = 0x880000, kOther = 0x884000, kCar = 0x900000;
 constexpr uint32_t kOtherCar = 0x904000, kPhysics = 0x920000, kStack = 0x70000;
 constexpr uint32_t kBoost = kRacer + 0x2440, kClock = kRacer + 0x24F0;
 constexpr uint32_t kStunts = kRacer + 0x25C0, kMeter = 0x4BC520;
+constexpr uint32_t kHud = 0x5D12F0;
 std::vector<uint8_t> memory(0x1000000), image(memory.size());
 int route_updates = 0, finish_events = 0, crash_events = 0, rubbing_reward = -1;
+int start_events = 0;
 }
 
 uint8_t* kernel::g_base = memory.data();
@@ -39,6 +41,8 @@ X86_EXTERN_FUNC(sub_000DF1E0);
 X86_EXTERN_FUNC(sub_0018F530);
 X86_EXTERN_FUNC(sub_0018FB50);
 X86_EXTERN_FUNC(sub_0018E030);
+X86_EXTERN_FUNC(sub_0002F0C0);
+X86_EXTERN_FUNC(sub_0006D830);
 
 // Engine services outside the selected routines. Unexpected paths fail loudly.
 void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
@@ -63,9 +67,15 @@ X86_FUNC(sub_0018F170) { ctx.esp += 4; }
 X86_FUNC(sub_001935E0) { ctx.esp += 8; }
 X86_FUNC(sub_001745A0) { X86_MEM8(ctx.ecx + 0x9A) = 0; ctx.esp += 4; }
 X86_FUNC(sub_0006DCB0) { ctx.esp += 28; }
+X86_FUNC(sub_0006D030) {
+    assert(ctx.ecx == 2 && ctx.edi == kHud); ++start_events; ctx.esp += 4;
+}
 #define UNREACHED(name) X86_FUNC(name) { std::fprintf(stderr, #name " unexpectedly called\n"); std::abort(); }
 UNREACHED(sub_000117A0)
-UNREACHED(sub_0006D030)
+UNREACHED(sub_0006D910)
+UNREACHED(sub_0006DAC0)
+UNREACHED(sub_0006DD30)
+UNREACHED(sub_0006EE70)
 UNREACHED(sub_000E94D0)
 UNREACHED(sub_00190017)
 #undef UNREACHED
@@ -105,6 +115,8 @@ static void Reset() {
     std::fill_n(base + kRacer, 0x8000, 0);
     std::fill_n(base + kCar, 0x8000, 0);
     std::fill_n(base + kPhysics, 0x3000, 0);
+    std::fill_n(base + kHud, 0x2E8, 0);
+    std::fill_n(base + 0x84000, 0x100, 0);
     X86_MEM32(0x839DB4) = 2;
     X86_MEM32(0x839DC0) = kRacer; X86_MEM32(0x839DC4) = kOther;
     X86_MEM32(kOther + 0x2C30) = 1;
@@ -136,7 +148,7 @@ static void Reset() {
         X86_MEM32(clock) = racer; X86_MEM32(clock + 0x20) = 2;
         X86_MEMF32(clock + 0x24) = 8; X86_MEMF32(clock + 0xC) = 2;
         X86_MEMF32(clock + 0x30) = -1; X86_MEMF32(clock + 0xA0) = 60;
-        X86_MEMF32(clock + 0x9C) = 1;
+        X86_MEMF32(clock + 0x9C) = 1; X86_MEMF32(clock + 0x98) = 1;
         const uint32_t offsets[] = {4, 0x20, 0x3C, 0x58, 0xC4, 0xE0, 0x33C, 0x368, 0x39C};
         const uint32_t tables[] = {0x42BBB0, 0x42BBC0, 0x42BBD0, 0x3EB9A8, 0x42BC04,
                                    0x42BC14, 0x42BBEC, 0x42BBE0, 0x42BBF8};
@@ -148,7 +160,7 @@ static void Reset() {
         }
         X86_MEM32(racer + 0x25C0) = racer; X86_MEM32(racer + 0x2944) = 0xFFFFFFFF;
     }
-    route_updates = finish_events = crash_events = 0; rubbing_reward = -1;
+    route_updates = finish_events = crash_events = start_events = 0; rubbing_reward = -1;
 }
 
 static X86Context Context(uint32_t arg0 = 0, uint32_t arg1 = 0, uint32_t arg2 = 0) {
@@ -212,12 +224,15 @@ static void CheckTimer() {
         X86_MEMF32(0x6C2030) = 10 + i * .25f;
         X86_MEMF32(kRacer + 0x40) = float(i);
         TickClock();
-        assert(X86_MEMF32(kClock + 0xC) == 2 && X86_MEMF32(kClock + 0x98) == 1);
+        assert(X86_MEMF32(kClock + 0xC) == 2 + i * .25f && X86_MEMF32(kClock + 0x98) == 1);
+        assert(X86_MEMF32(kClock + 0x24) == 8 && X86_MEMF32(kClock + 0x9C) == 1 + i * .25f);
+        assert(X86_MEMF32(kClock + 0xA0) == 60 + i * .25f);
         assert(X86_MEMF32(0x6C2030) == 10 + i * .25f && X86_MEMF32(0x6C202C) == .25f);
     }
     assert(route_updates == 100 && !finish_events && X86_MEMF32(kClock + 0x2C) == 100);
     Set(2, false); X86_MEMF32(0x6C2030) += .25f; TickClock();
-    assert(X86_MEMF32(kClock + 0xC) == 2.25f);
+    assert(X86_MEMF32(kClock + 0xC) == 27.25f && X86_MEMF32(kClock + 0x98) == 1.25f);
+    assert(X86_MEMF32(kClock + 0xA0) == 85);
     for (int variant = 0; variant < 4; ++variant) {
         Reset(); Enable(Option::StopTimer);
         if (variant == 0) X86_MEM32(0x81000) = 0x3F0000; // another race mode
@@ -227,9 +242,45 @@ static void CheckTimer() {
         X86_MEMF32(0x6C2030) = 11; TickClock();
         assert(X86_MEMF32(kClock + 0x24) == 8);
         assert(X86_MEMF32(kClock + 0xC) == (variant == 3 ? 2 : 3));
+        assert(X86_MEMF32(kClock + 0x9C) == 1 && X86_MEMF32(kClock + 0xA0) == 60);
     }
     Reset(); X86_MEMF32(kClock + 0xA0) = 1; TickClock();
     assert(finish_events == 1); // original timeout remains effective with the switch off
+
+    // Countdown still hands off to the running phase and emits its normal start event.
+    Reset(); Enable(Option::StopTimer);
+    X86_MEM32(kRacer + 0x2A14) = 1; X86_MEM32(kClock + 0x20) = 1;
+    X86_MEMF32(kClock + 0x24) = 10; X86_MEMF32(kClock + 0xC) = 0;
+    X86_MEMF32(0x6C2030) = 10.25f; TickClock();
+    assert(X86_MEM32(kClock + 0x20) == 2 && start_events == 1);
+    assert(X86_MEMF32(kClock + 0x24) == 10 && X86_MEMF32(kClock + 0xC) == .25f);
+
+    // From the start line, the HUD timeline must advance while the displayed lap stays at zero.
+    Reset(); Enable(Option::StopTimer);
+    X86_MEM32(kRacer + 0x2A14) = 1;
+    X86_MEMF32(kClock + 0x24) = 10; X86_MEMF32(kClock + 0xC) = 0;
+    X86_MEMF32(kClock + 0x9C) = 0; X86_MEMF32(kClock + 0x98) = 0;
+    X86_MEMF32(kClock + 0xA0) = 1;
+    X86_MEM32(kHud + 0x214) = kRacer; X86_MEM8(kHud + 0x26C) = 0xFF;
+    X86_MEMF32(kHud + 0x210) = -1; X86_MEMF32(kHud + 0x20) = .25f;
+    X86_MEM32(kHud + 0x18) = 1; X86_MEM32(kHud + 0x1E8) = 1;
+    X86_MEMF32(kHud + 0x1E4) = 1;
+    for (int i = 1; i <= 40; ++i) {
+        X86_MEMF32(0x6C2030) = 10 + i * .25f; TickClock();
+        assert(X86_MEMF32(kClock + 0xC) == i * .25f && X86_MEMF32(kClock + 0x98) == 0);
+        auto hud = Context(); hud.esi = kHud; sub_0006D830(hud, base);
+        assert(hud.esp == kStack + 4 && hud.esi == kHud && hud.ebx == 0x1111 && hud.edi == 0x4444);
+        assert(X86_MEMF32(kHud + 0x94) == i * .25f);
+        // The Preview rule's actual getter reads the frozen lap measurement.
+        X86_MEM32(0x83C2F4) = 0; X86_MEMF32(0x83C378) = X86_MEMF32(kClock + 0x98);
+        auto timer = Context(); sub_0002F0C0(timer, base);
+        assert(timer.esp == kStack + 4 && timer.st[timer.top] == 0);
+    }
+    assert(!X86_MEM32(kHud + 0x18) && !X86_MEM32(kHud + 0x1E8) && !finish_events);
+    Set(2, false); X86_MEMF32(0x6C2030) += .25f; TickClock();
+    assert(X86_MEMF32(kClock + 0x98) == .25f);
+    X86_MEMF32(0x6C2030) += 1; TickClock();
+    assert(finish_events == 1);
 }
 
 static void CheckCar() {
@@ -289,12 +340,14 @@ static void CheckRatings() {
         auto ctx = Context(); ctx.eax = kStunts + 4; ctx.xmm[0].f[0] = value;
         sub_0018F530(ctx, base); assert(X86_MEM8(kStunts + 0x19) != 3);
     }
+    // Enabling all remaining options leaves the initial event meter at its original tier.
     for (int enabled = 0; enabled < 2; ++enabled) {
-        Reset(); Set(5, enabled);
+        Reset();
+        for (int row = 0; row < kCount; ++row) Set(row, enabled);
         auto ctx = Context(); ctx.eax = kMeter; ctx.ecx = 0;
         X86_MEMF32(kStack + 4) = 1; X86_MEMF32(kStack + 8) = 1;
         sub_0018E030(ctx, base);
-        assert(ctx.esp == kStack + 12 && X86_MEM32(kMeter + 8) == (enabled ? 3 : 0));
+        assert(ctx.esp == kStack + 12 && X86_MEM32(kMeter + 8) == 0);
         assert(X86_MEM32(kMeter + 0xC) == UINT32_MAX && X86_MEM8(kMeter + 0x10) == 0);
         ctx = Context(); ctx.eax = 0x85000; ctx.ecx = 1;
         sub_0018E030(ctx, base); assert(X86_MEM32(0x85008) == 1);
@@ -304,5 +357,5 @@ static void CheckRatings() {
 int main(int argc, char** argv) {
     assert(argc == 2); LoadImage(argv[1]);
     CheckNitro(); CheckTimer(); CheckCar(); CheckRatings();
-    std::puts("Hello World: six gameplay options, original routines, local ownership and switch-off behavior passed");
+    std::puts("Hello World: five gameplay options, startup/HUD timing, original routines and switch-off behavior passed");
 }

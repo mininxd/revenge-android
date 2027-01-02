@@ -13,6 +13,8 @@ import sys
 
 selected = {
     0: ['00011740'],
+    1: ['0002F0C0'],
+    6: ['0006D830'],
     13: ['000DF1E0'],
     15: ['00100590'],
     16: ['00108690'],
@@ -31,6 +33,9 @@ prefix = '#include "cpu/x86_ops.h"\n'
 prefix += ''.join(f'X86_EXTERN_FUNC({name});\n' for name in calls)
 pathlib.Path(sys.argv[1]).write_text(prefix + ''.join(bodies) +
     'X86_WEAK_FUNC(sub_00011740, __imp__sub_00011740)\n' +
+    'X86_WEAK_FUNC(sub_0002F0C0, __imp__sub_0002F0C0)\n' +
+    'X86_WEAK_FUNC(sub_0006D830, __imp__sub_0006D830)\n' +
+    'X86_WEAK_FUNC(sub_0018E030, __imp__sub_0018E030)\n' +
     'X86_WEAK_FUNC(sub_00194DB0, __imp__sub_00194DB0)\n')
 PY
 
