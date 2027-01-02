@@ -8,6 +8,7 @@
 #include "cpu/x86_ops.h"
 #include "game/guest_mem_safe.h"
 #include "game/native_display_menu.h"
+#include "game/native_hello_menu.h"
 #include "host.h"
 
 X86_EXTERN_FUNC(__imp__sub_00246C15);
@@ -22,10 +23,11 @@ constexpr uint32_t kManager = 0x5D8178;
 constexpr uint32_t kMain = kManager + 0xE28, kPause = kManager + 0xB00;
 constexpr uint32_t kSlotSize = 0x10000;
 enum Slot { Subtitle, PauseEntrySlot, OpenMain, OpenPause, ActivateMain, ActivatePause,
-            CloseMain, ClosePause, Abandon, Values, SlotCount };
+            CloseMain, ClosePause, Abandon, Values, HelloFrame, HelloLeave, SlotCount };
 uint32_t scripts = 0;
 std::array<bool, SlotCount> written{};
 bool attached = false, native_ready = false, attached_pause = false;
+bool driver_details_shown = false;
 unsigned pending_frames = 0;
 app::graphics::Page last_page;
 
@@ -38,6 +40,10 @@ bool Pause(uint8_t* base) {
     return X86_MEM32(kManager + 4) == kPause && X86_MEM32(kPause + 0x24) == 1 &&
            X86_MEM32(0x483D20) == 0x55 && id >= 0x1D && id <= 0x1F &&
            X86_MEM32(0x549184) < 4 && X86_MEM8(0x5D7A86) && !X86_MEM8(0x483BB0);
+}
+bool DriverDetails(uint8_t* base) {
+    return X86_MEM32(0x483D24) == 0x11 && X86_MEM32(0x483D20) == 0x55 &&
+           !X86_MEM8(0x483BB0);
 }
 
 // Stable storage is essential: Apt functions retain their action headers, argument
@@ -113,6 +119,9 @@ X86_FUNC(sub_00246C15) {
     __imp__sub_00246C15(ctx, base);
     if (!X86_MEM32(0x46D408) || !game::safe_mem::CanAccess(ctx.esp - 0x1000, 0x1000)) return;
     const bool main = Main(base), pause = Pause(base);
+    const bool driver_details = DriverDetails(base);
+    if (driver_details_shown && !driver_details) Run(ctx, base, HelloLeave, game::hello::Leave());
+    driver_details_shown = driver_details;
     const bool valid = app::MenuOpen() && (app::graphics::InPause() ? pause : main);
     const auto* page = app::graphics::Update(valid);
     if (attached && (!page || attached_pause != app::graphics::InPause())) {
@@ -151,5 +160,6 @@ X86_FUNC(sub_00246C15) {
     } else if (!touch::Editing()) {
         if (main) Run(ctx, base, Subtitle, game::display::MainSubtitle());
         if (pause) Run(ctx, base, PauseEntrySlot, game::display::PauseEntry());
+        if (driver_details) Run(ctx, base, HelloFrame, game::hello::Frame());
     }
 }

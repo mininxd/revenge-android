@@ -229,6 +229,21 @@ public:
         Set(titleScreen, "hideOverview", Native([](Value, const auto&) { return Value{}; }));
         Set(titleScreen, "showLogo", Native([](Value self, const auto&) { Set(self, "logo", true); return Value{}; }));
     }
+    void SetupDriverDetails() {
+        Setup(false);
+        const auto items = Obj(), stage = Path("gMainScreen"), fm = Path("gFM");
+        const char* names[] = {"stats_btn", "records_btn", "eatrax_btn",
+                               "settings_btn", "extras_btn", "profile_btn"};
+        for (int i = 0; i < 6; ++i) {
+            const auto button = Button(names[i], 142 + i * 40);
+            Set(button, "_x", -70);
+            Set(stage, names[i], button); Set(items, std::to_string(i), button);
+        }
+        Set(fm, "m_arrItems", items); Set(fm, "m_nInputs", 6); Set(fm, "m_selectedItemIdx", 0);
+        Set(Path("gEH"), "m_LocalEventHandler", Native([this](Value, const auto& args) {
+            Method(Path("gFM"), "handleDefaultInputs", {args.at(0)}); return Value{};
+        }));
+    }
     void LoadComponents() { for (auto button : pending) Set(button, "m_isLoaded", true); pending.clear(); }
     void Key(const char* key) { Method(Path("gEH"), "m_LocalEventHandler", {Get(Path("INPUTCODE"), key), 0}); }
 };

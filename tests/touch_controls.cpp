@@ -352,6 +352,84 @@ static void CheckGraphics() {
     Context(TouchMode::Menu, 4, true, true);
 }
 
+static void CheckDriverDetails() {
+    using apt_test::Get;
+    auto stage = [](bool load = true) {
+        X86Context ctx{}; ctx.esp = 0x40000;
+        sub_00246C15(ctx, memory.data());
+        assert(ctx.esp == 0x40004 && ctx.eax == 123);
+        if (load) apt_vm.LoadComponents();
+    };
+    auto text = [](int row) {
+        return apt_vm.Path("revengeHello.button" + std::to_string(row) + ".text_mc.label_txt.text").String();
+    };
+    Context(TouchMode::Menu, 0x10, true, true);
+    apt_vm.SetupDriverDetails();
+    stage(); assert(apt_vm.Components() == 0);
+    Context(TouchMode::Menu, 0x11, true, true);
+    const auto original = apt_vm.Path("gFM.m_arrItems");
+    const auto handler = apt_vm.Path("gEH.m_LocalEventHandler");
+    stage(false); stage(false);
+    assert(apt_vm.Components() == 1 && apt_vm.Path("gFM.m_nInputs").Number() == 6);
+    assert(!apt_vm.Path("gMainScreen.revengeHelloWorldButton._visible").Bool());
+    apt_vm.LoadComponents(); stage(); stage();
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == 7);
+    assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 0);
+    const auto entry = apt_vm.Path("gMainScreen.revengeHelloWorldButton");
+    assert(Get(original, "6") == entry);
+    assert(Get(Get(Get(entry, "text_mc"), "label_txt"), "text").String() == "Hello World");
+    for (int i = 0; i < 6; ++i) assert(Get(Get(original, std::to_string(i)), "_y").Number() == 142 + i * 40);
+    assert(Get(entry, "_y").Number() == 382 && Get(entry, "_x").Number() == -70);
+    for (int i = 0; i < 6; ++i) apt_vm.Key("DOWN");
+    assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 6);
+    apt_vm.Key("MENUPAGEFORWARD"); stage(false); stage(false);
+    assert(apt_vm.Components() == 4 && apt_vm.Path("gFM.m_arrItems") == original);
+    apt_vm.LoadComponents(); stage();
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == 3);
+    assert(apt_vm.Path("gStdTitle.screen.title").String() == "Hello World");
+    assert(!Get(entry, "_visible").Bool());
+    assert(text(0) == "EXAMPLE SWITCH 1   < OFF >" && text(1) == "EXAMPLE SWITCH 2   < ON >");
+    apt_vm.Key("RIGHT"); assert(text(0) == "EXAMPLE SWITCH 1   < ON >");
+    apt_vm.Key("MENUPAGEFORWARD"); assert(text(0) == "EXAMPLE SWITCH 1   < OFF >");
+    apt_vm.Key("LEFT"); assert(text(0) == "EXAMPLE SWITCH 1   < ON >");
+    apt_vm.Key("DOWN"); apt_vm.Key("MENUPAGEFORWARD2");
+    assert(text(1) == "EXAMPLE SWITCH 2   < OFF >");
+    apt_vm.Key("DOWN");
+    for (const char* mode : {"MEDIUM", "HIGH", "LOW"}) {
+        apt_vm.Key("RIGHT"); assert(text(2) == std::string("EXAMPLE MODE   < ") + mode + " >");
+    }
+    apt_vm.Key("LEFT"); assert(text(2) == "EXAMPLE MODE   < HIGH >");
+    apt_vm.Key("MENUPAGEBACK"); stage();
+    assert(apt_vm.Components() == 1 && apt_vm.Path("gFM.m_arrItems") == original);
+    assert(apt_vm.Path("gEH.m_LocalEventHandler") == handler);
+    assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 6 && Get(entry, "_visible").Bool());
+    for (const char* back : {"MENUPAGEBACK2", "START"}) {
+        apt_vm.Key("MENUPAGEFORWARD2"); stage(); stage();
+        assert(text(0) == "EXAMPLE SWITCH 1   < ON >" && text(1) == "EXAMPLE SWITCH 2   < OFF >");
+        assert(text(2) == "EXAMPLE MODE   < HIGH >");
+        apt_vm.Key(back); stage();
+        assert(apt_vm.Components() == 1 && apt_vm.Path("gFM.m_arrItems") == original);
+    }
+    apt_vm.Key("MENUPAGEFORWARD"); stage(); stage();
+    const auto hello_state = apt_vm.Path("revengeHello");
+    Context(TouchMode::Menu, 0x12, true, true);
+    apt_vm.Setup(false);
+    apt_test::Set(apt_vm.root, "revengeHello", hello_state);
+    const auto next_items = apt_vm.Path("gFM.m_arrItems"), next_handler = apt_vm.Path("gEH.m_LocalEventHandler");
+    stage();
+    assert(apt_vm.Path("gFM.m_arrItems") == next_items && apt_vm.Path("gEH.m_LocalEventHandler") == next_handler);
+    assert(apt_vm.removed == 3 && !Get(hello_state, "items").Bool() && !Get(hello_state, "handler").Bool());
+    Context(TouchMode::Menu, 0x11, true, true);
+    apt_vm.SetupDriverDetails();
+    apt_test::Set(apt_vm.root, "revengeHello", hello_state);
+    stage(); stage();
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == 7 && apt_vm.Components() == 1);
+    assert(Get(hello_state, "switch0").Bool() && !Get(hello_state, "switch1").Bool());
+    assert(Get(hello_state, "mode").Number() == 2);
+    Context(TouchMode::Menu, 4, true, true);
+    stage();
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     temp = argv[1];
@@ -659,6 +737,7 @@ int main(int argc, char** argv) {
         Frame();
         CheckGraphics();
     }
-    std::puts("PASS: touch atlas, screen selection, menus, graphics settings, XMV, driving, controller handoff and layout editor");
+    CheckDriverDetails();
+    std::puts("PASS: touch atlas, screen selection, menus, graphics settings, Hello World, XMV, driving, controller handoff and layout editor");
     return 0;
 }
