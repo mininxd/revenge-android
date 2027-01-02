@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/native_display_menu.h"
+#include "game/hello_world.h"
 
 namespace game::hello {
 using namespace apt;
@@ -11,41 +12,34 @@ using display::Root;
 using display::Sound;
 using display::Stage;
 
-inline constexpr int kCount = 3;
 inline Expr State() { return V("_root.revengeHello"); }
 inline Expr Button(int row) { return Member(State(), "button" + std::to_string(row)); }
 
 inline void Label(Script& s, int row, const std::string& value) {
-    const char* labels[] = {"EXAMPLE SWITCH 1", "EXAMPLE SWITCH 2", "EXAMPLE MODE"};
+    const char* labels[] = {"INFINITE NITRO", "ALWAYS 4X NITRO", "STOP TIMER",
+                            "UNDESTRUCTABLE", "ALWAYS HIGH RATING", "AWESOME RATING"};
     const auto text = std::string(labels[row]) + "   < " + value + " >";
     s.Set(Button(row), "m_label", S(text));
     s.Set(Member(Member(Button(row), "text_mc"), "label_txt"), "text", S(text));
 }
 
 inline void Refresh(Script& s) {
-    for (int i = 0; i < 2; ++i) {
-        const auto value = Member(State(), "switch" + std::to_string(i));
+    for (int i = 0; i < kCount; ++i) {
+        const auto value = Member(State(), "option" + std::to_string(i));
         s.If(value, [=](Script& a) { Label(a, i, "ON"); });
         s.If(Not(value), [=](Script& a) { Label(a, i, "OFF"); });
     }
-    const char* modes[] = {"LOW", "MEDIUM", "HIGH"};
-    for (int i = 0; i < 3; ++i)
-        s.If(Equal(Member(State(), "mode"), I(i)), [=](Script& a) { Label(a, 2, modes[i]); });
 }
 
 inline Expr Change(int row, int delta) {
     return Function([=](Script& s) {
-        if (row < 2) {
-            const auto key = "switch" + std::to_string(row);
-            s.Set(State(), key, Not(Member(State(), key)));
-        } else {
-            const auto value = Member(State(), "mode");
-            s.Set(State(), "mode", Add(value, I(delta)));
-            s.If(Less(value, I(0)), [](Script& a) { a.Set(State(), "mode", I(2)); });
-            s.If(Equal(value, I(3)), [](Script& a) { a.Set(State(), "mode", I(0)); });
-        }
+        const auto key = "option" + std::to_string(row);
+        const auto value = Member(State(), key);
+        s.Set(State(), key, delta ? B(delta > 0) : Not(value));
+        s.If(value, [=](Script& a) { display::Signal(a, kEvent + row * 2 + 1); });
+        s.If(Not(value), [=](Script& a) { display::Signal(a, kEvent + row * 2); });
         Sound(s, "Select");
-        Refresh(s);
+        s.Exec(Call(State(), "refresh"));
     });
 }
 
@@ -124,8 +118,9 @@ inline void Activate(Script& s) {
     s.Set(Focus(), "m_selectedItemIdx", I(0));
     for (int i = 0; i < kCount; ++i) {
         s.Exec(Call(Focus(), "addItemAtIndex", {Button(i), I(i)}));
-        for (const char* key : {"RIGHT", "MENUPAGEFORWARD", "MENUPAGEFORWARD2"})
-            s.Exec(Call(Button(i), "setOnInput", {Input(key), Change(i, 1)}));
+        for (const char* key : {"MENUPAGEFORWARD", "MENUPAGEFORWARD2"})
+            s.Exec(Call(Button(i), "setOnInput", {Input(key), Change(i, 0)}));
+        s.Exec(Call(Button(i), "setOnInput", {Input("RIGHT"), Change(i, 1)}));
         s.Exec(Call(Button(i), "setOnInput", {Input("LEFT"), Change(i, -1)}));
         s.Exec(Call(Button(i), "show"));
     }
@@ -140,8 +135,8 @@ inline void Activate(Script& s) {
             b.Exec(Call(Focus(), "handleDefaultInputs", {key}));
         });
     }, {"keyCode", "controllerId"}));
-    Refresh(s);
-    s.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("Hello World"), S("[Example options]")}));
+    s.Exec(Call(State(), "refresh"));
+    s.Exec(Call(V("_root.gStdTitle.screen"), "setText", {S("Hello World"), S("[Gameplay options]")}));
     s.Exec(Call(Focus(), "selectItemByIdx", {I(0)}));
     s.Set(State(), "ready", B(true));
 }
@@ -150,9 +145,8 @@ inline Script Frame() {
     Script s;
     s.If(Not(State()), [](Script& a) {
         a.Set(Root(), "revengeHello", New("Object"));
-        a.Set(State(), "switch0", B(false));
-        a.Set(State(), "switch1", B(true));
-        a.Set(State(), "mode", I(0));
+        for (int i = 0; i < kCount; ++i) a.Set(State(), "option" + std::to_string(i), B(false));
+        a.Set(State(), "refresh", Function([](Script& b) { Refresh(b); }));
     });
     s.If(Not(Equal(Member(State(), "screen"), Stage())), [](Script& a) {
         Close(a, false);
@@ -163,7 +157,7 @@ inline Script Frame() {
     s.If(Member(State(), "requested"), [](Script& a) {
         a.If(Not(Button(0)), [](Script& b) {
             for (int i = 0; i < kCount; ++i) {
-                Init(b, State(), false, "", 142 + i * 43);
+                Init(b, State(), false, "", 142 + i * 40);
                 const auto name = "revengeHello" + std::to_string(i);
                 b.Exec(Call(Stage(), "attachMovie", {S("MenuButton"), S(name),
                             I(1600 + i), Member(State(), "revengeInit")}));
@@ -173,6 +167,16 @@ inline Script Frame() {
         Expr loaded = Not(Member(State(), "ready"));
         for (int i = 0; i < kCount; ++i) loaded = Binary(loaded, Member(Button(i), "m_isLoaded"), 0x10);
         a.If(loaded, [](Script& b) { Activate(b); });
+    });
+    return s;
+}
+
+inline Script Values(uint32_t mask) {
+    Script s;
+    s.If(State(), [=](Script& a) {
+        for (int i = 0; i < kCount; ++i)
+            a.Set(State(), "option" + std::to_string(i), B((mask & (1u << i)) != 0));
+        a.If(Member(State(), "ready"), [](Script& b) { b.Exec(Call(State(), "refresh")); });
     });
     return s;
 }

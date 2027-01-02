@@ -14,6 +14,7 @@
 X86_EXTERN_FUNC(__imp__sub_00246C15);
 X86_EXTERN_FUNC(__imp__sub_00092570);
 X86_EXTERN_FUNC(__imp__sub_00090250);
+X86_EXTERN_FUNC(__imp__sub_000942E0);
 X86_EXTERN_FUNC(sub_00247002);  // Apt root movie lookup (cdecl)
 X86_EXTERN_FUNC(sub_00252E03);  // Apt action interpreter (thiscall, ret 0x10)
 
@@ -23,7 +24,7 @@ constexpr uint32_t kManager = 0x5D8178;
 constexpr uint32_t kMain = kManager + 0xE28, kPause = kManager + 0xB00;
 constexpr uint32_t kSlotSize = 0x10000;
 enum Slot { Subtitle, PauseEntrySlot, OpenMain, OpenPause, ActivateMain, ActivatePause,
-            CloseMain, ClosePause, Abandon, Values, HelloFrame, HelloLeave, SlotCount };
+            CloseMain, ClosePause, Abandon, Values, HelloFrame, HelloLeave, HelloValues, SlotCount };
 uint32_t scripts = 0;
 std::array<bool, SlotCount> written{};
 bool attached = false, native_ready = false, attached_pause = false;
@@ -47,12 +48,12 @@ bool DriverDetails(uint8_t* base) {
 }
 
 // Stable storage is essential: Apt functions retain their action headers, argument
-// names and code. Only Values has no functions and can safely be overwritten.
+// names and code. The value-only scripts can safely be overwritten.
 bool Run(const X86Context& caller, uint8_t* base, Slot slot, Script script) {
     if (!scripts) scripts = mem::AllocSystem(kSlotSize * SlotCount);
     if (!scripts) return false;
     const auto address = scripts + slot * kSlotSize;
-    if (!written[slot] || slot == Values) {
+    if (!written[slot] || slot == Values || slot == HelloValues) {
         auto bytes = script.Finish(address);
         if (bytes.size() > kSlotSize) {
             LOGE("display: Apt actions exceed reserved slot (%zu)", bytes.size());
@@ -115,6 +116,18 @@ X86_FUNC(sub_00090250) {
     if (!NativeEvent(ctx, base, true)) __imp__sub_00090250(ctx, base);
 }
 
+X86_FUNC(sub_000942E0) {
+    if (X86_MEM32(ctx.esp + 4) == 5 && X86_MEM32(ctx.esp + 12) == 2) {
+        const auto code = X86_MEM32(ctx.esp + 16);
+        if (code >= game::hello::kEvent && code < game::hello::kEvent + game::hello::kCount * 2) {
+            if (DriverDetails(base)) game::hello::Set((code - game::hello::kEvent) / 2, code & 1);
+            ctx.eax = 0; ctx.esp += 20;
+            return;
+        }
+    }
+    __imp__sub_000942E0(ctx, base);
+}
+
 X86_FUNC(sub_00246C15) {
     __imp__sub_00246C15(ctx, base);
     if (!X86_MEM32(0x46D408) || !game::safe_mem::CanAccess(ctx.esp - 0x1000, 0x1000)) return;
@@ -160,6 +173,9 @@ X86_FUNC(sub_00246C15) {
     } else if (!touch::Editing()) {
         if (main) Run(ctx, base, Subtitle, game::display::MainSubtitle());
         if (pause) Run(ctx, base, PauseEntrySlot, game::display::PauseEntry());
-        if (driver_details) Run(ctx, base, HelloFrame, game::hello::Frame());
+        if (driver_details) {
+            Run(ctx, base, HelloFrame, game::hello::Frame());
+            Run(ctx, base, HelloValues, game::hello::Values(game::hello::Snapshot()));
+        }
     }
 }

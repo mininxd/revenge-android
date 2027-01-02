@@ -20,6 +20,7 @@
 #include "touch_layout.h"
 #include "apt_menu_vm.h"
 #include "game/native_display_menu.h"
+#include "game/hello_world.h"
 
 using namespace touch;
 namespace fs = std::filesystem;
@@ -55,6 +56,7 @@ bool app::TrySaveSettings() {
 X86_EXTERN_FUNC(sub_00246C15);
 X86_EXTERN_FUNC(sub_00092570);
 X86_EXTERN_FUNC(sub_00090250);
+X86_EXTERN_FUNC(sub_000942E0);
 uint32_t mem::AllocSystem(uint32_t size, uint32_t align) {
     static uint32_t next = 0x100000;
     next = (next + align - 1) & ~(align - 1);
@@ -63,6 +65,7 @@ uint32_t mem::AllocSystem(uint32_t size, uint32_t align) {
 X86_FUNC(__imp__sub_00246C15) { ctx.eax = 123; ctx.esp += 4; }
 X86_FUNC(__imp__sub_00092570) { ctx.eax = 456; ctx.esp += 20; }
 X86_FUNC(__imp__sub_00090250) { ctx.eax = 456; ctx.esp += 20; }
+X86_FUNC(__imp__sub_000942E0) { ctx.eax = 456; ctx.esp += 20; }
 X86_FUNC(sub_00247002) { ctx.eax = 0x30000; ctx.esp += 4; }
 X86_FUNC(sub_00252E03) {
     assert(ctx.ecx == 0x46DDE0 && X86_MEM32(ctx.esp + 8) == 0x30000);
@@ -354,6 +357,17 @@ static void CheckGraphics() {
 
 static void CheckDriverDetails() {
     using apt_test::Get;
+    using namespace game::hello;
+    for (int row = 0; row < kCount; ++row) Set(row, false);
+    auto select = [](int code, uint32_t event = 5, uint32_t type = 2) {
+        X86Context ctx{}; ctx.esp = 0x50000;
+        kernel::W32(ctx.esp + 4, event); kernel::W32(ctx.esp + 12, type);
+        kernel::W32(ctx.esp + 16, code);
+        sub_000942E0(ctx, memory.data());
+        assert(ctx.esp == 0x50014);
+        return ctx.eax;
+    };
+    apt_vm.select = [=](int code) { assert(select(code) == 0); };
     auto stage = [](bool load = true) {
         X86Context ctx{}; ctx.esp = 0x40000;
         sub_00246C15(ctx, memory.data());
@@ -383,30 +397,34 @@ static void CheckDriverDetails() {
     for (int i = 0; i < 6; ++i) apt_vm.Key("DOWN");
     assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 6);
     apt_vm.Key("MENUPAGEFORWARD"); stage(false); stage(false);
-    assert(apt_vm.Components() == 4 && apt_vm.Path("gFM.m_arrItems") == original);
+    assert(apt_vm.Components() == 7 && apt_vm.Path("gFM.m_arrItems") == original);
     apt_vm.LoadComponents(); stage();
-    assert(apt_vm.Path("gFM.m_nInputs").Number() == 3);
+    assert(apt_vm.Path("gFM.m_nInputs").Number() == kCount);
     assert(apt_vm.Path("gStdTitle.screen.title").String() == "Hello World");
     assert(!Get(entry, "_visible").Bool());
-    assert(text(0) == "EXAMPLE SWITCH 1   < OFF >" && text(1) == "EXAMPLE SWITCH 2   < ON >");
-    apt_vm.Key("RIGHT"); assert(text(0) == "EXAMPLE SWITCH 1   < ON >");
-    apt_vm.Key("MENUPAGEFORWARD"); assert(text(0) == "EXAMPLE SWITCH 1   < OFF >");
-    apt_vm.Key("LEFT"); assert(text(0) == "EXAMPLE SWITCH 1   < ON >");
-    apt_vm.Key("DOWN"); apt_vm.Key("MENUPAGEFORWARD2");
-    assert(text(1) == "EXAMPLE SWITCH 2   < OFF >");
-    apt_vm.Key("DOWN");
-    for (const char* mode : {"MEDIUM", "HIGH", "LOW"}) {
-        apt_vm.Key("RIGHT"); assert(text(2) == std::string("EXAMPLE MODE   < ") + mode + " >");
+    const char* labels[] = {"INFINITE NITRO", "ALWAYS 4X NITRO", "STOP TIMER",
+                            "UNDESTRUCTABLE", "ALWAYS HIGH RATING", "AWESOME RATING"};
+    for (int row = 0; row < kCount; ++row) {
+        assert(text(row) == std::string(labels[row]) + "   < OFF >");
+        for (const char* key : {"RIGHT", "RIGHT", "MENUPAGEFORWARD", "MENUPAGEFORWARD2", "LEFT", "LEFT", "RIGHT"}) {
+            apt_vm.Key(key);
+            const bool on = Enabled(static_cast<Option>(row));
+            assert(text(row) == std::string(labels[row]) + (on ? "   < ON >" : "   < OFF >"));
+            assert(Snapshot() == ((1u << row) - 1u) + (on ? 1u << row : 0));
+            stage();
+        }
+        assert(Enabled(static_cast<Option>(row)));
+        if (row + 1 < kCount) apt_vm.Key("DOWN");
     }
-    apt_vm.Key("LEFT"); assert(text(2) == "EXAMPLE MODE   < HIGH >");
+    assert(Snapshot() == 63);
     apt_vm.Key("MENUPAGEBACK"); stage();
     assert(apt_vm.Components() == 1 && apt_vm.Path("gFM.m_arrItems") == original);
     assert(apt_vm.Path("gEH.m_LocalEventHandler") == handler);
     assert(apt_vm.Path("gFM.m_selectedItemIdx").Number() == 6 && Get(entry, "_visible").Bool());
     for (const char* back : {"MENUPAGEBACK2", "START"}) {
         apt_vm.Key("MENUPAGEFORWARD2"); stage(); stage();
-        assert(text(0) == "EXAMPLE SWITCH 1   < ON >" && text(1) == "EXAMPLE SWITCH 2   < OFF >");
-        assert(text(2) == "EXAMPLE MODE   < HIGH >");
+        for (int row = 0; row < kCount; ++row)
+            assert(text(row) == std::string(labels[row]) + "   < ON >");
         apt_vm.Key(back); stage();
         assert(apt_vm.Components() == 1 && apt_vm.Path("gFM.m_arrItems") == original);
     }
@@ -418,16 +436,24 @@ static void CheckDriverDetails() {
     const auto next_items = apt_vm.Path("gFM.m_arrItems"), next_handler = apt_vm.Path("gEH.m_LocalEventHandler");
     stage();
     assert(apt_vm.Path("gFM.m_arrItems") == next_items && apt_vm.Path("gEH.m_LocalEventHandler") == next_handler);
-    assert(apt_vm.removed == 3 && !Get(hello_state, "items").Bool() && !Get(hello_state, "handler").Bool());
+    assert(apt_vm.removed == kCount && !Get(hello_state, "items").Bool() && !Get(hello_state, "handler").Bool());
+    assert(select(kEvent) == 0 && Snapshot() == 63); // stale input is consumed outside this screen
     Context(TouchMode::Menu, 0x11, true, true);
     apt_vm.SetupDriverDetails();
-    apt_test::Set(apt_vm.root, "revengeHello", hello_state);
     stage(); stage();
     assert(apt_vm.Path("gFM.m_nInputs").Number() == 7 && apt_vm.Components() == 1);
-    assert(Get(hello_state, "switch0").Bool() && !Get(hello_state, "switch1").Bool());
-    assert(Get(hello_state, "mode").Number() == 2);
+    for (int row = 0; row < kCount; ++row)
+        assert(apt_vm.Path("revengeHello.option" + std::to_string(row)).Bool());
+    // Ordinary events keep their original handler, including malformed inputs.
+    for (int code : {0, 6, kEvent - 1, kEvent + kCount * 2}) assert(select(code) == 456);
+    assert(select(kEvent, 4) == 456 && select(kEvent, 5, 1) == 456 && Snapshot() == 63);
+    assert(select(kEvent) == 0 && !Enabled(Option::InfiniteNitro) && Enabled(Option::Always4xNitro));
+    stage();
+    assert(!apt_vm.Path("revengeHello.option0").Bool());
     Context(TouchMode::Menu, 4, true, true);
     stage();
+    apt_vm.select = {};
+    for (int row = 0; row < kCount; ++row) Set(row, false);
 }
 
 int main(int argc, char** argv) {
